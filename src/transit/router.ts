@@ -20,6 +20,7 @@ import {
   insideRings,
   walkSec,
   ymdOf,
+  type Rings,
   type TFlex,
   type TPattern,
   type TTrip,
@@ -159,6 +160,29 @@ export function search(tt: Timetable, origin: Pt, dest: Pt, opts: SearchOptions)
     if (f.pickupZones.some((z) => insideRings(origin.lat, origin.lon, z))) originZoneFlex.add(fi)
     if (f.dropZones.some((z) => insideRings(dest.lat, dest.lon, z))) destZoneFlex.add(fi)
   })
+  // 乗れる場所・降りられる場所：決まった乗り場に加えて、乗車区域・降車区域の中にある停留所（路線バスのバス停や駅）。
+  // 区域の中のバス停でデマンド交通と路線バスを乗りかえられるようにする。内外判定は検索1回につきここで1度だけ
+  // （区域の箱で先に絞り、停留所×区域の多角形判定を減らす）
+  const stopsInZones = (zones: Rings[]): number[] => {
+    const out: number[] = []
+    for (const rings of zones) {
+      let minLat = Infinity, maxLat = -Infinity, minLon = Infinity, maxLon = -Infinity
+      for (const ring of rings) for (const [lon, lat] of ring) {
+        if (lat < minLat) minLat = lat
+        if (lat > maxLat) maxLat = lat
+        if (lon < minLon) minLon = lon
+        if (lon > maxLon) maxLon = lon
+      }
+      for (let s = 0; s < n; s++) {
+        const st = tt.stops[s]
+        if (st.lat < minLat || st.lat > maxLat || st.lon < minLon || st.lon > maxLon) continue
+        if (insideRings(st.lat, st.lon, rings)) out.push(s)
+      }
+    }
+    return out
+  }
+  const pickupAt = tt.flex.map((f) => new Set<number>([...f.pickupStops, ...stopsInZones(f.pickupZones)]))
+  const dropAt = tt.flex.map((f) => [...new Set<number>([...f.dropStops, ...stopsInZones(f.dropZones)])])
 
   const candidates: Journey[] = []
   const ptOf = (s: number): Pt => ({ lat: tt.stops[s].lat, lon: tt.stops[s].lon, name: tt.stops[s].name })
@@ -231,7 +255,8 @@ export function search(tt: Timetable, origin: Pt, dest: Pt, opts: SearchOptions)
     candidates.push({ legs, dep, arr, rides, walkM })
   }
 
-  for (let k = 1; k <= maxRounds && marked.size > 0; k++) {
+  // 出発地から歩ける停留所が無くても、出発地が乗車区域の中なら1回目は回る（区域だけの形態で区域の中どうしを調べるとき）
+  for (let k = 1; k <= maxRounds && (marked.size > 0 || (k === 1 && originZoneFlex.size > 0)); k++) {
     labels[k] = labels[k - 1].slice()
     const newMarked = new Set<number>()
     const buffer = (prev: Label): number => (prev.kind === 'access' || prev.kind === 'walk' ? 0 : TRANSFER_SEC)
@@ -272,7 +297,7 @@ export function search(tt: Timetable, origin: Pt, dest: Pt, opts: SearchOptions)
       if (!calendarRuns(f.calendar, ymd, dow)) return
       const boards: { time: number; fromStop: number; pt: Pt }[] = []
       for (const s of marked) {
-        if (!f.pickupStops.includes(s)) continue
+        if (!pickupAt[fi].has(s)) continue
         const prev = labels[k - 1][s]
         if (prev) boards.push({ time: prev.time + buffer(prev), fromStop: s, pt: ptOf(s) })
       }
@@ -283,7 +308,7 @@ export function search(tt: Timetable, origin: Pt, dest: Pt, opts: SearchOptions)
           const rule = w.booking ?? f.booking
           const pickup = applyBooking(Math.max(b.time, w.start), rule, opts.date, now)
           if (pickup === null || pickup > w.end) continue
-          for (const d of f.dropStops) {
+          for (const d of dropAt[fi]) {
             if (d === b.fromStop) continue
             const st = tt.stops[d]
             const arr = pickup + FLEX_BOARD_SEC + flexRideSec(distanceM(b.pt.lat, b.pt.lon, st.lat, st.lon))
