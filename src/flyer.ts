@@ -12,7 +12,7 @@ import './styles.css'
 import { normalizeView, type FlexView, type ViewArea } from './gtfs/flexReader.ts'
 import { loadPreview } from './preview'
 import { areaColor } from './areaColors'
-import { bookingText, daysText, windowsText } from './viewText'
+import { bookingText, contactLineHtml, daysText, windowsText } from './viewText'
 import { getGoogleMapsKey } from './mapsKey'
 import { staticMapUrl } from './googleStatic'
 
@@ -156,7 +156,7 @@ function flyerHtml(a: ViewArea, i: number, data: DemoData): string {
         <img src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(PAGE_URL)}" alt="確認ページのQRコード" onerror="this.remove()">
         <div class="flyer-qr-text"><b>スマホで「うちから乗れる？」を確認</b><br>${esc(PAGE_URL)}</div>
       </div>
-      <div class="flyer-src">${src}</div>
+      <div class="flyer-src">${src}${contactLineHtml({ showUrl: true })}</div>
     </footer>
   </article>`
 }

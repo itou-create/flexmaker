@@ -17,6 +17,7 @@ import { savePreview } from './preview'
 import { areaColor } from './areaColors'
 import { hasPersonalKey, hasPublicKey, setGoogleMapsKey } from './mapsKey'
 import { hasOdptToken, setOdptToken } from './odptToken'
+import { contactLineHtml } from './viewText'
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -164,6 +165,7 @@ function render(): void {
     <footer class="mp-foot">
       <p>「サンプル」の付いた機能はサーバ導入後の構想のダミーです（数字も架空）。導入する場合は、
       費用・維持の手間・応募条件（2027-03-12 までの無償公開）を添えて別途ご相談します。</p>
+      ${contactLineHtml()}
     </footer>
   </div>`
 }

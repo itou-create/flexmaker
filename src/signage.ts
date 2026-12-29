@@ -10,7 +10,7 @@ import { normalizeView, type FlexView, type ViewArea } from './gtfs/flexReader.t
 import { loadPreview } from './preview'
 import { areaColor } from './areaColors'
 import { bookingNow } from './bookingNow'
-import { daysText, windowsText } from './viewText'
+import { contactLineHtml, daysText, windowsText } from './viewText'
 import type { NoticeItem } from './types'
 
 interface DemoData {
@@ -57,7 +57,7 @@ function render(): void {
     ${data.notices?.[0] ? `<div class="sg-notice">🔔 ${esc(data.notices[0].text)}</div>` : ''}
     <footer class="sg-foot">
       <div class="sg-dots">${areas.map((_, j) => `<span class="${j === i ? 'on' : ''}"></span>`).join('')}</div>
-      <div class="sg-note">スマホでも調べられます：itou-create.github.io/flexmaker/check.html ／ この表示は目安です</div>
+      <div class="sg-note">スマホでも調べられます：itou-create.github.io/flexmaker/check.html ／ この表示は目安です${contactLineHtml({ showUrl: true })}</div>
       <button type="button" id="sg-full" class="no-print">全画面</button>
     </footer>
   </div>`

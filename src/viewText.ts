@@ -26,3 +26,15 @@ export function bookingText(a: ViewArea): string {
 export function windowsText(a: ViewArea): string {
   return a.windows.map((w) => `${w.start}〜${w.end}`).join('、')
 }
+
+// ── 問い合わせ先（応募規約24：作品の問い合わせ先を記載し、データ提供者へ直接問い合わせがいかないようにする）──
+// 全ページの末尾に同じ1行を出す。メールアドレスは載せず GitHub の Issues に集める。
+
+export const CONTACT_URL = 'https://github.com/itou-create/flexmaker/issues'
+export const CONTACT_LABEL = 'このページについてのお問い合わせ'
+
+/** 末尾に置く1行。印刷・モニタ向け（flyer / signage）は URL を文字で見せる */
+export function contactLineHtml(opts: { showUrl?: boolean } = {}): string {
+  const text = opts.showUrl ? CONTACT_URL.replace(/^https:\/\//, '') : 'GitHub の Issues へ'
+  return `<p class="contact-line">${CONTACT_LABEL}：<a href="${CONTACT_URL}" target="_blank" rel="noopener">${text}</a></p>`
+}

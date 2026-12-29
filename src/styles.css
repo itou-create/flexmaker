@@ -759,6 +759,11 @@ body.intro-open { overflow: hidden; }
 .check-foot p { margin: 6px 0; }
 .check-foot a { color: var(--ink-2); }
 
+/* 全ページ末尾の問い合わせ先（応募規約24）。各ページの footer の文字設定を引き継ぐ */
+.contact-line { margin: 6px 0 0; }
+.contact-line a { color: inherit; text-decoration: underline; }
+.panel-foot { padding: 4px 6px 12px; font-size: 12px; color: var(--muted); }
+
 @media (min-width: 900px) {
   .check-layout {
     grid-template-rows: auto 1fr;

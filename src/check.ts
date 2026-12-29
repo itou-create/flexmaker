@@ -13,7 +13,7 @@ import 'leaflet/dist/leaflet.css'
 import { normalizeView, type FlexView, type ViewArea, type ViewStop } from './gtfs/flexReader.ts'
 import { loadPreview } from './preview'
 import { areaColor } from './areaColors'
-import { bookingText, daysText, windowsText } from './viewText'
+import { CONTACT_URL, bookingText, contactLineHtml, daysText, windowsText } from './viewText'
 import { bookingNow, runsOn } from './bookingNow'
 import { getGoogleMapsKey } from './mapsKey'
 import { createGoogleMap, gapi } from './gmaps'
@@ -895,7 +895,7 @@ function fixedSourcesHtml(): string {
     ok.some((st) => isOdpt(st.feed)) ? `<a href="${ODPT_TOP_URL}" target="_blank" rel="noopener">公共交通オープンデータセンター</a>` : '',
   ].filter(Boolean)
   const odptNote = ok.some((st) => isOdpt(st.feed))
-    ? `<p>公共交通オープンデータセンターのデータは、交通事業者が提供したものを元にしていますが、正確・完全とは限りません。このページの表示内容について、交通事業者へ直接のお問い合わせはしないでください（お問い合わせはこのページの作成元へ）。</p>`
+    ? `<p>公共交通オープンデータセンターのデータは、交通事業者が提供したものを元にしていますが、正確・完全とは限りません。このページの表示内容について、交通事業者へ直接のお問い合わせはしないでください（お問い合わせは<a href="${CONTACT_URL}" target="_blank" rel="noopener">このページの作成元</a>へ）。</p>`
     : ''
   return `<p>乗りつぎ検索の時刻表：${ok
     .map(
@@ -933,10 +933,12 @@ function renderPanel(): void {
       <p>このページは公式の案内ではありません。最新の運行・予約方法は ${esc(s.provider)} の案内でご確認ください。</p>
       <p>データ出典：${esc(s.provider)}「${esc(s.serviceName)}」（<a href="${esc(s.datasetUrl)}" target="_blank" rel="noopener">公共交通オープンデータセンター</a>、<a href="${esc(s.licenseUrl)}" target="_blank" rel="noopener">${esc(s.license)}</a>）／ ${esc(s.fetchedOn)} 取得</p>
       ${fixedSourcesHtml()}
+      ${contactLineHtml()}
     </footer>`
     : `<footer class="check-foot">
       <p>これは作成画面で入力中のデータのプレビューです。保存も公開もされていません。内容を直すときは、作成画面のタブに戻ってください。</p>
       ${fixedSourcesHtml()}
+      ${contactLineHtml()}
     </footer>`
 
   // エリア（路線）が複数あるときは、色分けの凡例を兼ねたチップで切り替えられるようにする
