@@ -141,14 +141,14 @@ function render(): void {
     <div>
       <div class="title">
         <span class="logo" aria-hidden="true">${LOGO_SVG}</span>
-        <h1>GTFS-Flex メーカー<span class="tag">試作</span></h1>
+        <h1>GTFS-Flex メーカー</h1>
       </div>
       <p class="lead">デマンド交通の運行要領を、地図と数問の入力で GTFS-Flex にします。</p>
     </div>
     <div class="head-actions">
       <button type="button" data-act="load-example" class="link">サンプルを読み込む</button>
       <button type="button" data-act="load-tamura" class="link">実例（田村市）</button>
-      <a href="mypage.html" class="link link-a">マイページ（試作）</a>
+      <a href="mypage.html" class="link link-a">マイページ</a>
       <button type="button" data-act="show-intro" class="link">使い方</button>
     </div>
   </header>

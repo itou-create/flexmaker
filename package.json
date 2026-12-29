@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "スマホ・Webからデマンド交通の GTFS-Flex データを作るツール（仮称）",
+  "description": "スマホ・Webからデマンド交通の GTFS-Flex データを作るツール「GTFS-Flex メーカー」",
   "scripts": {
     "dev": "vite --host",
     "build": "tsc --noEmit && vite build",

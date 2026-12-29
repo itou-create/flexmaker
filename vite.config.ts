@@ -17,7 +17,7 @@ export default defineConfig({
     emptyOutDir: false,
     rollupOptions: {
       input: {
-        // 作成画面・住民向け確認ページ・チラシ印刷・マイページ（試作）の4ページ構成
+        // 作成画面・住民向け確認ページ・チラシ印刷・マイページの4ページ構成
         main: fileURLToPath(new URL('./index.html', import.meta.url)),
         check: fileURLToPath(new URL('./check.html', import.meta.url)),
         flyer: fileURLToPath(new URL('./flyer.html', import.meta.url)),

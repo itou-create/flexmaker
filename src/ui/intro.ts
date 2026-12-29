@@ -80,7 +80,7 @@ function render(): void {
   <div class="intro-card" role="dialog" aria-modal="true" aria-labelledby="intro-title">
     <div class="intro-logo">${LOGO_SVG}</div>
     <p class="intro-eyebrow">デマンド交通のデータづくり</p>
-    <h1 id="intro-title">GTFS-Flex メーカー<span class="tag">試作</span></h1>
+    <h1 id="intro-title">GTFS-Flex メーカー</h1>
     <p class="intro-lead">
       「前日までに電話で予約」「区域はこの範囲」「降りられるのは病院と役場」。<br>
       手元の運行要領を、地図と数問の入力で <strong>GTFS-Flex</strong> のデータにします。
