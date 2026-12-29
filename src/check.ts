@@ -764,10 +764,20 @@ function quickDestinations(): { name: string; lat: number; lon: number }[] {
     seen.add(name)
     out.push({ name, lat, lon })
   }
+  const nearby = fixedStopsNearby()
+  // 乗り場の無い形態（区域だけ。田村市など）：降車区域の中に入る停留所だけ。区域の外の停留所は押しても行けない。
+  // 1つも無ければ空（「よく行く場所」の行ごと出ない）
+  if (area.board.stops.length === 0) {
+    const zones = area.alight.zones
+    if (zones.length === 0) return []
+    for (const k of KEYS) {
+      for (const st of nearby) if (st.name.includes(k) && zones.some((z) => insideZone(st.lat, st.lon, z.rings))) consider(st.name, st.lat, st.lon)
+    }
+    return out
+  }
   for (const k of KEYS) {
     for (const st of data.view.areas.flatMap((a) => a.alight.stops)) if (st.name.includes(k)) consider(st.name, st.lat, st.lon)
   }
-  const nearby = fixedStopsNearby()
   for (const k of KEYS) for (const st of nearby) if (st.name.includes(k)) consider(st.name, st.lat, st.lon)
   return out
 }
