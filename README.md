@@ -1,7 +1,12 @@
 # GTFS-Flex メーカー（flexmaker）
 
-デマンド交通の運行要領を、地図と数問の入力で **GTFS-Flex** にする Web ツール。
+デマンド交通の運行要領を、地図と数問の入力で **GTFS-Flex** にする Web ツールと、
+作ったデータを住民がそのまま使える **住民向けページ**（うちから乗れる？・乗りつぎ検索・チラシ・サイネージ）。
 公共交通オープンデータチャレンジ2026 への応募作品です。
+
+- 作成画面：https://itou-create.github.io/flexmaker/
+- 住民向けページ（瑞穂町「チョイソコみずほまち」）：https://itou-create.github.io/flexmaker/check.html
+- このページについてのお問い合わせ：https://github.com/itou-create/flexmaker/issues
 
 ## 誰のためのものか
 
@@ -10,74 +15,118 @@
 運行要領があるのに、それをデータにして出す手段がありません。
 
 このツールは、その運行要領を GTFS-Flex（GTFS の公式拡張・2024年3月採用）の zip にします。
+さらに、作ったデータを住民向けの画面で「うちから乗れる？」「病院までどう行く？」と確かめられる
+ところまでを、サーバ無し（静的ファイルだけ）で一続きにしています。
+
+## 画面
+
+| ページ | 使う人 | 何ができるか |
+|---|---|---|
+| `index.html` 作成画面 | 自治体の担当者 | 運行形態を選び、地図で区域・乗降場所を置き、予約ルールと運行日を入れて zip を出す。入力はこの端末に自動保存 |
+| `check.html` 住民向けページ | 住民 | 地図で自宅などを押すと、乗れる範囲か・近くの乗り場・いま予約できるか・予約電話が分かる。**乗りつぎ検索**で、デマンド交通と公表されている路線バスを乗り継いだ行き方を地図に出す |
+| `flyer.html` チラシ | 担当者 | エリアごとに A4 1枚のご案内（地図・運行日・予約方法・電話・QR）を印刷 |
+| `signage.html` サイネージ | 役場・病院の待合 | 全画面・大きな文字で「いま予約できる？」と予約電話。エリアが複数なら順繰り表示 |
+| `mypage.html` マイページ | 担当者 | 作成データの一覧・編集再開・各ページへの入口・お知らせ。公開固定URLと閲覧分析は「サンプル」（サーバ導入後の構想） |
+
+作成画面の「住民ページで見る」「チラシ」は、入力中のデータをこの端末の中で受け渡して表示します（保存・送信なし）。
+
+## 乗りつぎ検索（住民向けページ）
+
+乗りたい場所・行き先・日時を入れると、デマンド交通と路線バスを乗り継いだ行き方を最大3件出し、地図に描きます。
+
+- 路線バスの時刻表は、同梱の索引 `public/data/feed-index.json`（全国の GTFS フィードの範囲・停留所数・サイズ）から
+  見ている場所に合うものを自動で選び、ブラウザが直接 zip を取ります。利用者がデータを選ぶ操作はありません
+- 大きな時刻表は、検索範囲に停留所の無い便を読み飛ばしてスマホでも動くようにしています
+- 運休日や夜に開いても結果が出るよう、初期日時は「次に走る日の始発」、見つからなければ翌日以降7日を探します
+- 見つからないときは「何の時刻表で調べたか」を表示します。**時刻表を公開していないバス会社の路線は調べられません**
+
+索引の作り直し：`npm run build-feed-index`（gtfs-data.jp と ODPT のカタログを読んで数分。月1回程度）。
+
+## 実例：田村市「田村らくらくタクシー」
+
+福島県田村市のデマンドタクシーを、市の利用ガイド（令和6年4月1日発行）からこのツールで起こしました
+（`src/gtfs/tamura.ts`、作成画面の「実例（田村市）」）。滝根・大越・都路・常葉・船引の5エリア、
+日曜・祝日・年末年始の運休、朝の便だけ前日締切、を含みます。**公式のデータではありません。**
+エリア間の便（滝根→船引など）は今の4形態に無いため未収録です。
+
+## 検証
+
+出力前に Flex 固有の条件付き必須／禁止ルールを検査し、エラーがあれば出しません（`src/gtfs/validate.ts`）。
+これは簡易検査です。本番データは MobilityData の正規バリデータ（https://gtfs-validator.mobilitydata.org/）にもかけてください。
+
+正規バリデータ **gtfs-validator v8.0.1** での結果（2026-10-03）：田村市5エリア版・サンプル町2エリア版とも **ERROR 0 件**。
+残る警告は日本語テキストへの誤検知（`mixed_case_recommended_field`）のみです（`docs/gtfs-flex-reference.md` §8）。
+
+GTFS-JP 第4.0版（2026年3月、Flex ローカライズ追加）に寄せた出力を目指していますが、
+**第2編の記入例との突合は済んでいません。**「GTFS-JP 準拠」はまだ名乗れません。
+
+## 使っているオープンデータとライセンス
+
+| データ | 提供 | ライセンス | 使いどころ |
+|---|---|---|---|
+| 瑞穂町「チョイソコみずほまち」GTFS-Flex | 瑞穂町／公共交通オープンデータセンター（ODPT） | CC BY 4.0 | 住民向けページの表示データ（`public/data/*.json` に変換して同梱。出典・取得日をページに表示） |
+| ODPT の GTFS-Flex 15件 | MONET・SWAT Mobility Japan・順風路・ネクスト・モビリティ・未来シェア・瑞穂町／ODPT | CC BY 4.0 | 出力形式の突合（`npm run fetch-samples`、zip はコミットしない） |
+| GTFS データリポジトリの GTFS-JP | 各事業者・自治体／国土交通省 GTFS データリポジトリ（gtfs-data.jp） | フィードごと（CC BY 4.0・CC0 1.0 など。索引に記録し、使ったものをページに表示） | 乗りつぎ検索の路線バス時刻表 |
+| ODPT「認証なし」の GTFS/GTFS-JP（都営バスなど） | 各事業者／ODPT | CC BY 4.0・CC0 1.0 | 乗りつぎ検索の路線バス時刻表。開発者ガイドラインに沿い、センター提供・正確性の保証なし・事業者へ直接問い合わせない旨と取得日時を表示 |
+| 地理院タイル（淡色地図） | 国土地理院 | 国土地理院コンテンツ利用規約（出典表示） | 地図の下図（Google マップが使えないときの標準） |
+| 歴史的行政区域データセットβ版 | 人文学オープンデータ共同利用センター | CC BY-SA 4.0 | 田村市の旧5町村の区域ポリゴン（間引いて `src/gtfs/tamura-zones.ts`） |
+
+ODPT の「公共交通オープンデータ基本ライセンス」のデータ（西武バス・西東京バスなど）は、担当者が自分の
+アクセストークンをマイページで端末に保存したときだけ、その端末で使います。トークンはこのリポジトリにも
+サイトにも含めません。Google マップの API キーも同様にリポジトリに含めず、地図は Google が使えなければ地理院タイルに切り替わります。
 
 ## 動かす
 
 ```bash
 npm install
-npm run dev        # http://localhost:5173 （--host 付きなので同じ Wi-Fi のスマホからも開ける）
-npm run build      # dist/ に静的ファイル
+npm run dev               # http://localhost:5173 （--host 付き）
+npm run typecheck         # tsc --noEmit
+npm run build             # dist/ に静的ファイル
+npm run fetch-samples     # ODPT の GTFS-Flex 15件を samples/ に落とす
+npm run build-feed-index  # 乗りつぎ検索の索引 public/data/feed-index.json を作り直す
 ```
 
+`main` に push すると GitHub Actions がビルドして GitHub Pages に出します。
 社内ネットワークでは地理院タイルがブロックされることがあります（地図が白いときはそれ）。
 
-## 使い方
+## 作成画面の使い方
 
-1. 「サンプルを読み込む」で形を見る
-2. 事業者名を入れ、運行エリア（「滝根地区」「南部線」のような単位）ごとにサービス名を付ける。
-   エリアは「＋エリアを足す」で増やせる（エリアごとに route / trip / location_group が1つずつ出る）
+1. 「サンプルを読み込む」か「実例（田村市）」で形を見る
+2. 事業者名を入れ、運行エリア（「滝根地区」「南部線」のような単位）ごとにサービス名を付ける
 3. エリアごとに運行形態を1つ選ぶ（区域→決まった場所／決まった場所→区域／区域内自由／決まった場所どうし）
-4. 地図をタップして区域を描く、場所を置く
+4. 地図をタップして区域を描く（GeoJSON の読み込みも可）、乗降場所を置く
 5. 予約のしかた（前日まで／当日○分前まで／その場で）と電話番号
-6. 運行日と時間帯（時間帯ごとに1便になる）。祝日・年末年始などの「お休みの日」も入れられる。
-   朝の便だけ前日締切、のような便ごとの例外も付けられる
-7. 「住民ページで見る」で、作ったデータを住民向け画面で確かめる（保存不要）
+6. 運行日と時間帯（時間帯ごとに1便）。お休みの日、便ごとの締切の例外も入れられる
+7. 「住民ページで見る」「チラシ（A4）を印刷する」で確かめる
 8. 「検証する」→「zip を出す」
 
 ## 出力されるファイル
 
-`agency.txt` `routes.txt` `calendar.txt` `trips.txt` `stop_times.txt` `stops.txt` `feed_info.txt` に加えて、Flex の
-`locations.geojson` `location_groups.txt` `location_group_stops.txt` `booking_rules.txt`。
-
-出力前に Flex 固有の条件付き必須／禁止ルールを検査し、エラーがあれば出しません。
-**ただしこれは簡易検査です。本番データは MobilityData の正規バリデータ（https://gtfs-validator.mobilitydata.org/）にもかけてください。**
-
-## 住民向け確認ページ「うちから乗れる？」
-
-作成画面とは別の入口 `check.html` に、住民向けの確認ページがあります。
-地図で自宅など「乗りたい場所」を押すと、近くの乗り場・徒歩の目安・運行日・予約の電話番号が分かります。
-
-- 公開先：https://itou-create.github.io/flexmaker/check.html
-- いまは瑞穂町「チョイソコみずほまち」の1件だけ（形の確認用）。データは
-  公共交通オープンデータセンターの公開データ（CC BY 4.0）をデモ用に変換して同梱しています。
-  出典はページ内に表示。**公式の案内ではありません**
-- 変換：`node scripts/convert-sample.mjs <展開したフォルダ> <データセットID>` → `public/data/*.json`
-
-## 実データを手元に置く
-
-```bash
-npm run fetch-samples   # ODPT の GTFS-Flex 15件（CC BY 4.0）を samples/ に落とす
-```
+`agency.txt` `routes.txt` `calendar.txt` `calendar_dates.txt` `trips.txt` `stop_times.txt` `stops.txt` `feed_info.txt` に加えて、
+Flex の `locations.geojson` `location_groups.txt` `location_group_stops.txt` `booking_rules.txt`。
 
 ## フォルダ
 
 ```
-src/types.ts            入力モデル（担当者が触るもの）
-src/gtfs/flexWriter.ts  入力モデル → GTFS-Flex ファイル群   ← 核心
-src/gtfs/validate.ts    Flex 固有ルールの検査
-src/gtfs/zip.ts         無圧縮 zip ライタ（依存なし）
-src/gtfs/csv.ts         CSV 読み書き
-src/gtfs/flexReader.ts  既存 GTFS-Flex → 表示モデル（住民向けページで使用）
-src/ui/map.ts           地図（Leaflet + 地理院タイル）
-src/ui/panel.ts         入力パネル
-src/check.ts            住民向け確認ページ（check.html の本体）
-docs/gtfs-flex-reference.md   仕様の早見表・要確認事項・先行ツール・実データ一覧
-scripts/fetch-samples.mjs     実データのダウンロード
-CLAUDE.md               設計原則と次にやること
+src/types.ts              入力モデル（担当者が触るもの）
+src/gtfs/flexWriter.ts    入力モデル → GTFS-Flex ファイル群   ← 核心
+src/gtfs/validate.ts      Flex 固有ルールの検査
+src/gtfs/flexReader.ts    GTFS-Flex → 表示モデル（住民向けページ）
+src/gtfs/zip.ts, zipReader.ts  zip の書き出し／展開（依存なし）
+src/gtfs/tamura.ts        田村市の実例
+src/ui/                   作成画面（地図・入力パネル・オープニング）
+src/check.ts              住民向けページ
+src/transit/              乗りつぎ検索（時刻表の選定・読み込み・探索・表示）
+src/flyer.ts, signage.ts, mypage.ts  チラシ・サイネージ・マイページ
+public/data/              同梱データ（瑞穂町の JSON、路線バスの索引）
+scripts/                  実データの取得・変換、索引の作成、田村市 zip の生成
+docs/gtfs-flex-reference.md  仕様の早見表・要確認事項・実データとの突合結果
+CLAUDE.md                 設計原則と実装の記録
 ```
 
-## 状態
+依存は Leaflet だけ。Vite + TypeScript + 素の DOM で、静的ファイルとして GitHub Pages に置いています。
 
-- 実データとの比較は済みました（2026-09-26、ODPT の15フィード全件。`docs/gtfs-flex-reference.md` §12）。
-  決まった乗降場所方式の出力は流通データと同じ構成です
-- まだ **GTFS-JP 第4.0版の記入例との突合が済んでいません**。「GTFS-JP 準拠」はまだ名乗れません
+## 注意
+
+- 住民向けページ・チラシ・サイネージは**公式の案内ではありません**。最新の運行・予約方法は各自治体・事業者の案内でご確認ください
+- このページについてのお問い合わせは https://github.com/itou-create/flexmaker/issues へ。データ提供者（交通事業者・ODPT）へ直接のお問い合わせはしないでください
