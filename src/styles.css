@@ -749,7 +749,7 @@ body.intro-open { overflow: hidden; }
 }
 .check-call:active { background: var(--green-deep); }
 .check-call span { display: block; font-size: 22px; letter-spacing: 0.04em; }
-.check-card a { color: var(--green-deep); font-weight: 700; }
+.check-card a:not(.check-call) { color: var(--green-deep); font-weight: 700; } /* 「電話で予約する」ボタン（.check-call）は白文字のまま */
 
 .check-foot {
   padding: 4px 6px 10px;

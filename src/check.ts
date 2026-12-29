@@ -554,9 +554,11 @@ function pickedCard(): string {
   let zoneLine = ''
   if (zones.length > 0) {
     const inside = zones.some((z) => insideZone(picked!.lat, picked!.lon, z.rings))
+    // 乗り場の無い形態（区域内どこでも乗車）では「下の乗り場まで」とは言わない
+    const toStops = area.board.stops.length > 0 ? '下の乗り場までお越しください。' : ''
     zoneLine = inside
       ? `<p class="check-yes">この場所は、乗れる範囲の<b>中</b>です 🙆</p>`
-      : `<p class="check-no">この場所は、乗れる範囲の<b>外</b>のようです。下の乗り場までお越しください。</p>`
+      : `<p class="check-no">この場所は、乗れる範囲の<b>外</b>のようです。${toStops}</p>`
   }
   // 決まった乗り場が無い形態（区域内どこでも乗車）は、区域の中か外かだけを伝える
   if (area.board.stops.length === 0 && zones.length > 0) {
