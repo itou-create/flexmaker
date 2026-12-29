@@ -25,6 +25,7 @@ import {
   createTimetable,
   legPath,
   type Timetable,
+  type TStop,
 } from './transit/timetable.ts'
 import { searchNextDays, type Journey, type Leg, type Pt } from './transit/router.ts'
 import { journeysHtml } from './transit/journeyView.ts'
@@ -615,7 +616,8 @@ function searchPts(): { lat: number; lon: number }[] {
  */
 async function fixedFeeds(): Promise<IndexedFeed[]> {
   const index = (await loadFeedIndex()).filter((f) => !f.flex)
-  return pickNearbyFeeds(index, searchPts(), { allowToken: hasOdptToken() })
+  // 出発地と行き先が両方あるときは、その両方に届きうる時刻表を先に取る（sources.ts の ends）
+  return pickNearbyFeeds(index, searchPts(), { allowToken: hasOdptToken(), ends: picked && dest ? [picked, dest] : undefined })
 }
 
 /** 便を残す範囲の箱。桁を丸めて、少し動いただけでは組み直さないようにする */
@@ -761,11 +763,12 @@ function quickDestinations(): { name: string; lat: number; lon: number }[] {
   for (const k of KEYS) {
     for (const st of data.view.areas.flatMap((a) => a.alight.stops)) if (st.name.includes(k)) consider(st.name, st.lat, st.lon)
   }
-  if (tt) for (const k of KEYS) for (const st of tt.stops) if (st.feed > 0 && st.name.includes(k)) consider(st.name, st.lat, st.lon)
+  const nearby = fixedStopsNearby()
+  for (const k of KEYS) for (const st of nearby) if (st.name.includes(k)) consider(st.name, st.lat, st.lon)
   return out
 }
 
-/** 行き先の候補（この画面のデマンド交通で降りられる場所＋読み込んだ路線バスの停留所） */
+/** 行き先の候補（この画面のデマンド交通で降りられる場所＋検索の箱に入る路線バスの停留所。同じ名前は1つ） */
 function destOptions(): string {
   const groups: { label: string; items: { key: string; name: string }[] }[] = []
   const seen = new Set<string>()
@@ -779,8 +782,9 @@ function destOptions(): string {
   if (tt) {
     tt.sources.forEach((src, i) => {
       if (src.kind !== 'fixed') return
+    const nearby = fixedStopsNearby()
       const items: { key: string; name: string }[] = []
-      for (const st of tt!.stops) {
+      for (const st of nearby) {
         if (st.feed !== i || seen.has(st.name)) continue
         seen.add(st.name)
         items.push({ key: `f:${st.lat},${st.lon}`, name: st.name })

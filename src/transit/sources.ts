@@ -134,7 +134,15 @@ export interface PickOptions {
   always?: RepoFeed[]
   /** トークンの要るフィードも候補に入れる（端末にトークンがあるとき） */
   allowToken?: boolean
+  /**
+   * 出発地と行き先。両方のまわり（余白 marginM の箱）に bbox が重なるフィード＝両方に届きうる路線を
+   * 先に取る。出発地だけ・行き先だけに重なる小さいコミュニティバスで枠を使い切り、
+   * 両方を結ぶ広域の路線バス（都営バス 梅70 など）が落ちるのを防ぐ（2026-12-29）
+   */
+  ends?: { lat: number; lon: number }[]
 }
+
+const overlaps = (f: IndexedFeed, b: Box): boolean => f.bbox[0] <= b[2] && f.bbox[2] >= b[0] && f.bbox[1] <= b[3] && f.bbox[3] >= b[1]
 
 /** 同じデータが両方の取り先にあるか（停留所数と範囲がほぼ同じ） */
 function sameData(a: IndexedFeed, b: IndexedFeed): boolean {
@@ -144,7 +152,9 @@ function sameData(a: IndexedFeed, b: IndexedFeed): boolean {
 
 /**
  * 地点の集まり（出発地・行き先・エリアの乗り場など）を囲む箱に重なるフィードを選ぶ。
- * 近いもの・範囲の小さいもの（＝その地域のバス）を先に、合計サイズの上限まで。
+ * まず出発地と行き先の両方に届きうるもの（opts.ends）、次に近いもの・範囲の小さいもの（＝その地域のバス）を、
+ * 件数と合計サイズの上限まで。zip が大きいこと自体は落とす理由にしない
+ * （広域の時刻表は addFixedFeed の within で見ている地域の便だけを読む）。
  */
 export function pickNearbyFeeds(index: IndexedFeed[], pts: { lat: number; lon: number }[], opts: PickOptions = {}): IndexedFeed[] {
   const marginM = opts.marginM ?? 3000
@@ -161,14 +171,14 @@ export function pickNearbyFeeds(index: IndexedFeed[], pts: { lat: number; lon: n
   }
   if (pts.length === 0) return chosen
 
-  const [minLon, minLat, maxLon, maxLat] = boxAround(pts, marginM)
-  const cLat = (minLat + maxLat) / 2
-  const cLon = (minLon + maxLon) / 2
+  const box = boxAround(pts, marginM)
+  const cLat = (box[1] + box[3]) / 2
+  const cLon = (box[0] + box[2]) / 2
 
   const hits = index
     .filter((f) => !chosen.includes(f))
     .filter((f) => !f.token || opts.allowToken)
-    .filter((f) => f.bbox[0] <= maxLon && f.bbox[2] >= minLon && f.bbox[1] <= maxLat && f.bbox[3] >= minLat)
+    .filter((f) => overlaps(f, box))
     .map((f) => {
       // 箱の中心までの距離と、箱の大きさ（広域事業者ほど後回し）
       const fc = { lat: (f.bbox[1] + f.bbox[3]) / 2, lon: (f.bbox[0] + f.bbox[2]) / 2 }
@@ -178,7 +188,11 @@ export function pickNearbyFeeds(index: IndexedFeed[], pts: { lat: number; lon: n
     // 県をまたぐ高速バスなどは、箱が重なっても近所の停留所が無いことが多いので外す
     .filter((h) => h.span <= 150000)
     .sort((a, b) => a.score - b.score)
-  for (const { f } of hits) {
+  // 出発地と行き先の両方のまわりに重なるもの（両方に届きうる路線）を先頭に。残りは近い順・狭い順のまま
+  const endBoxes = (opts.ends ?? []).map((p) => boxAround([p], marginM))
+  const reachesBoth = (f: IndexedFeed): boolean => endBoxes.length >= 2 && endBoxes.every((b) => overlaps(f, b))
+  const ordered = [...hits.filter((h) => reachesBoth(h.f)), ...hits.filter((h) => !reachesBoth(h.f))]
+  for (const { f } of ordered) {
     if (chosen.length >= maxFeeds) break
     if (bytes + f.zipBytes > maxBytes) continue
     if (chosen.some((c) => sameData(c, f))) continue
