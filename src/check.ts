@@ -28,7 +28,7 @@ import {
   type TStop,
 } from './transit/timetable.ts'
 import { searchNextDays, type Journey, type Leg, type Pt } from './transit/router.ts'
-import { journeysHtml } from './transit/journeyView.ts'
+import { journeysHtml, noResultHtml } from './transit/journeyView.ts'
 import {
   ODPT_TOP_URL,
   REPO_TOP_URL,
@@ -719,9 +719,8 @@ async function runSearch(): Promise<void> {
 }
 
 /**
- * 見つからなかった理由を言葉にする。乗り場までの距離が主な原因なので、それを先に伝える。
- * 「バス停の目の前なのに遠いと言われる」のは、そのバス会社の時刻表が公開されていない（＝この画面に
- * 入っていない）ときなので、何の時刻表で調べたかも添える。
+ * 見つからなかった理由（HTML）。乗り場までの距離が原因ならそれを先に、
+ * そのうえで必ず「何の時刻表で調べたか」を添える（文面は journeyView.ts の noResultHtml）。
  */
 function whyNoResult(t: Timetable): string {
   if (!picked || !dest) return ''
@@ -733,23 +732,26 @@ function whyNoResult(t: Timetable): string {
     }
     return best
   }
-  const km = (m: number): string => (m >= 9500 ? String(Math.round(m / 1000)) : (m / 1000).toFixed(1))
   const o = nearest(picked)
   const d = nearest(dest)
   const inZone = data.view.areas.some((a) => a.board.zones.some((z) => insideZone(picked!.lat, picked!.lon, z.rings)))
-  const limit = `${(ACCESS_M / 1000).toFixed(1)}km`
-  const used = [area.name || 'このデマンド交通', ...feedStatus.filter((st) => st.state === 'ok').map((st) => st.feed.label)]
-  const usedNote = `この画面で調べられるのは <b>${used.map(esc).join('・')}</b> の時刻表です。ほかの会社のバス停は、その会社が時刻表を公開していないとここでは調べられません。`
-  if (o.m > ACCESS_M && !inZone) {
-    return `乗りたい場所から、調べられる乗り場・停留所までは約${km(o.m)}km あります（いちばん近いのは「${esc(o.name)}」。歩ける目安は ${limit} まで）。${usedNote}`
-  }
-  if (d.m > ACCESS_M) {
-    return `行き先から、調べられる乗り場・停留所までは約${km(d.m)}km あります（いちばん近いのは「${esc(d.name)}」。歩ける目安は ${limit} まで）。${usedNote}`
-  }
-  return ''
+  const far = o.m > ACCESS_M && !inZone ? { side: 'origin' as const, ...o } : d.m > ACCESS_M ? { side: 'dest' as const, ...d } : undefined
+  return noResultHtml({
+    used: [data.source?.serviceName ?? area.name ?? 'このデマンド交通', ...feedStatus.filter((st) => st.state === 'ok').map((st) => st.feed.label)],
+    limitM: ACCESS_M,
+    far,
+    failed: feedStatus.filter((st) => st.state === 'fail').map((st) => st.feed.label),
+  })
 }
 
-/** よく行く場所：病院・駅・役場などを名前から拾う（デマンドの降り場を優先、足りなければバス停） */
+/** 路線バスの停留所のうち、検索の箱（within）に入るものだけ。全都の時刻表を読んでも、一覧に遠くの停留所を出さない */
+function fixedStopsNearby(): TStop[] {
+  if (!tt) return []
+  const [w, s, e, n] = withinBox()
+  return tt.stops.filter((st) => st.feed > 0 && st.lat >= s && st.lat <= n && st.lon >= w && st.lon <= e)
+}
+
+/** よく行く場所：病院・駅・役場などを名前から拾う（デマンドの降り場を優先、足りなければ近くのバス停） */
 function quickDestinations(): { name: string; lat: number; lon: number }[] {
   const KEYS = ['病院', '駅', '役場', '庁舎', '市役所', '町役場', '医院', 'クリニック', 'センター', 'スーパー', '郵便局', '図書館']
   const out: { name: string; lat: number; lon: number }[] = []
@@ -780,9 +782,9 @@ function destOptions(): string {
   }
   if (flexItems.length) groups.push({ label: 'デマンド交通で降りられる場所', items: flexItems })
   if (tt) {
+    const nearby = fixedStopsNearby()
     tt.sources.forEach((src, i) => {
       if (src.kind !== 'fixed') return
-    const nearby = fixedStopsNearby()
       const items: { key: string; name: string }[] = []
       for (const st of nearby) {
         if (st.feed !== i || seen.has(st.name)) continue
@@ -869,7 +871,7 @@ function searchCard(): string {
         <p class="check-small">所要時間や歩く時間は目安です。デマンド交通は呼んでから迎えが来るまでを約5分、走る速さを約25km/hとして見積もっています。乗りかえには2分の余裕を見ています。</p>`
     } else if (journeys) {
       result = `<p class="check-no check-big">この日時では、行き方が見つかりませんでした。</p>
-        ${noResultHint ? `<p>${esc(noResultHint)}</p>` : ''}
+        ${noResultHint}
         ${pastNote}
         <p class="check-small">日にちや時刻を変えるか、別の行き先でお試しください。走っていない曜日や、予約の締切を過ぎている便は使えません。デマンド交通で行ける範囲の外かもしれません。</p>
         <p>${tomorrowBtn}</p>`

@@ -84,6 +84,38 @@ function legHtml(leg: Leg): string {
 }
 
 /**
+ * 見つからなかったときの説明（HTML）。
+ * 「バス停の目の前なのに遠いと言われる」のは、そのバス会社の時刻表が公開されていない（この画面に入っていない）
+ * ときなので、乗り場までの距離の事実に続けて、必ず「何の時刻表で調べたか」「公開していない会社の路線は
+ * 調べられない」を添える。
+ */
+export function noResultHtml(info: {
+  /** 調べた時刻表の名前（先頭はこのデマンド交通） */
+  used: string[]
+  /** 歩ける目安（m） */
+  limitM: number
+  /** 乗り場・停留所が歩ける目安より遠いとき、その側と距離・最寄りの名前 */
+  far?: { side: 'origin' | 'dest'; m: number; name: string }
+  /** 読み込めなかった時刻表の名前 */
+  failed?: string[]
+}): string {
+  const km = (m: number): string => (m >= 9500 ? String(Math.round(m / 1000)) : (m / 1000).toFixed(1))
+  const limit = `${(info.limitM / 1000).toFixed(1)}km`
+  const parts: string[] = []
+  if (info.far) {
+    const side = info.far.side === 'origin' ? '乗りたい場所' : '行き先'
+    parts.push(
+      `<p>${side}から、調べられる乗り場・停留所までは約${km(info.far.m)}km あります（いちばん近いのは「${esc(info.far.name)}」。歩ける目安は ${limit} まで）。</p>`,
+    )
+  }
+  parts.push(
+    `<p>この画面で調べたのは <b>${info.used.map(esc).join('・')}</b> の時刻表です。時刻表を公開していないバス会社の路線は、ここでは調べられません。</p>`,
+  )
+  if (info.failed && info.failed.length > 0) parts.push(`<p>${esc(info.failed.join('・'))} の時刻表は読み込めませんでした。</p>`)
+  return parts.join('')
+}
+
+/**
  * 経路の一覧。停留所名は <span class="jr-stop" data-stop="添字"> で空けてあるので、
  * 呼び出し側が tt.stops の名前を埋める（この部品は Timetable を知らなくてよい）。
  */
