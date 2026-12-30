@@ -777,10 +777,14 @@ async function runSearch(): Promise<void> {
   const j = journeys[0] ?? stationResult?.journey
   if (j) {
     fitPts(j.legs.flatMap(legPts))
-    // スマホでは地図が上に固定されているので、結果の先頭（地図のすぐ下）まで戻して経路を見せる
+    // スマホでは地図が上に固定されているので、結果の一覧の先頭が地図のすぐ下に来るまで送って経路を見せる
+    // （offsetTop はページ上端からの距離になるので、panel との位置の差で計算する）
     if (window.matchMedia('(max-width: 899px)').matches) {
-      const card = panel.querySelector<HTMLElement>('.jr-card')
-      if (card) panel.scrollTo({ top: Math.max(0, card.offsetTop - 8), behavior: 'smooth' })
+      const list = panel.querySelector<HTMLElement>('.jr-list')
+      if (list) {
+        const top = list.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop - 8
+        panel.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+      }
     }
   }
 }
@@ -802,12 +806,25 @@ function whyNoResult(t: Timetable): string {
   const o = nearest(picked)
   const d = nearest(dest)
   const inZone = data.view.areas.some((a) => a.board.zones.some((z) => insideZone(picked!.lat, picked!.lon, z.rings)))
-  const far = o.m > ACCESS_M && !inZone ? { side: 'origin' as const, ...o } : d.m > ACCESS_M ? { side: 'dest' as const, ...d } : undefined
+  const destInZone = data.view.areas.some((a) => a.alight.zones.some((z) => insideZone(dest!.lat, dest!.lon, z.rings)))
+  // 出発地と行き先がどちらも区域の中なのに見つからない＝別々のエリア（エリアをまたぐ移動）。同じエリアなら通常の検索で見つかる
+  const sameArea = data.view.areas.some(
+    (a) => a.board.zones.some((z) => insideZone(picked!.lat, picked!.lon, z.rings)) && a.alight.zones.some((z) => insideZone(dest!.lat, dest!.lon, z.rings)),
+  )
+  const crossArea = inZone && destInZone && !sameArea
+  // 調べられる停留所が1つも無いとき（距離が Infinity）は距離の文を出さない
+  const far =
+    Number.isFinite(o.m) && o.m > ACCESS_M && !inZone
+      ? { side: 'origin' as const, ...o }
+      : Number.isFinite(d.m) && d.m > ACCESS_M && !destInZone
+        ? { side: 'dest' as const, ...d }
+        : undefined
   return noResultHtml({
     used: [data.source?.serviceName ?? area.name ?? 'このデマンド交通', ...feedStatus.filter((st) => st.state === 'ok').map((st) => st.feed.label)],
     limitM: ACCESS_M,
     far,
     failed: feedStatus.filter((st) => st.state === 'fail').map((st) => st.feed.label),
+    crossArea,
   })
 }
 
@@ -946,8 +963,9 @@ function searchCard(): string {
       const dateText = sr.shifted
         ? `${dateLabel(asked)} ${when.time} には行き方がありません。${dateLabel(sr.date)} の行き方です。`
         : `${dateLabel(asked)} の行き方です。`
+      // 途中までの案内を出すときは、見つからない理由（乗り場まで遠い、など）は出さない（話が食い違うため）
       result = `<div class="jr-list">${stationJourneyHtml(sr.journey, dateText)}</div>
-        ${noResultHint}${pastNote}
+        ${pastNote}
         <p class="check-small">範囲の外の区間の時刻は、鉄道会社などの案内でご確認ください。デマンド交通の所要時間は目安です（迎えの時間を約5分、走る速さを約25km/hとして見積もり）。</p>`
     } else if (journeys && journeys.length > 0) {
       const shiftNote = shiftedDate

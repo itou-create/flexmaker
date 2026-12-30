@@ -423,6 +423,8 @@ export interface StationJourney {
  *  b. 出発地が乗車区域の中・行き先が範囲の外：そのエリアの降車区域の中にある駅のうち、出発地にいちばん近い駅まで、デマンド交通で
  * 駅と行き先（出発地）が STATION_WALK_M 以内なら徒歩。運行日・時間帯・予約の締切は search() と同じ判定。
  * 範囲の中に駅が無ければ null（「見つかりませんでした」のまま）。
+ * 出発地がどれかのエリアの乗車区域の中にあり、行き先もどれかのエリアの降車区域の中にあるとき（エリアをまたぐ移動。
+ * 例：都路 → 船引）も null。別のエリアの中を「範囲の外」と見なして「◯◯駅まで鉄道などで」と誤って案内しないため（2026-12-30）。
  */
 export function viaStation(tt: Timetable, origin: Pt, dest: Pt, stations: Station[], opts: SearchOptions): StationJourney | null {
   const now = opts.now ?? new Date()
@@ -459,6 +461,8 @@ export function viaStation(tt: Timetable, origin: Pt, dest: Pt, stations: Statio
     }
     return null
   }
+
+  if (tt.flex.some((f) => inZones(origin, f.pickupZones)) && tt.flex.some((f) => inZones(dest, f.dropZones))) return null
 
   for (const f of tt.flex) {
     const originIn = inZones(origin, f.pickupZones)

@@ -107,10 +107,13 @@ export function noResultHtml(info: {
   far?: { side: 'origin' | 'dest'; m: number; name: string }
   /** 読み込めなかった時刻表の名前 */
   failed?: string[]
+  /** 出発地と行き先が別々のエリアの区域の中（エリアをまたぐ移動。このページでは調べられない） */
+  crossArea?: boolean
 }): string {
   const km = (m: number): string => (m >= 9500 ? String(Math.round(m / 1000)) : (m / 1000).toFixed(1))
   const limit = `${(info.limitM / 1000).toFixed(1)}km`
   const parts: string[] = []
+  if (info.crossArea) parts.push(`<p>エリアをまたぐ移動は、このページでは調べられません。電話でお問い合わせください。</p>`)
   if (info.far) {
     const side = info.far.side === 'origin' ? '乗りたい場所' : '行き先'
     parts.push(
