@@ -775,16 +775,16 @@ async function runSearch(): Promise<void> {
   renderPanel()
   renderMap()
   const j = journeys[0] ?? stationResult?.journey
-  if (j) {
-    fitPts(j.legs.flatMap(legPts))
-    // スマホでは地図が上に固定されているので、結果の一覧の先頭が地図のすぐ下に来るまで送って経路を見せる
-    // （offsetTop はページ上端からの距離になるので、panel との位置の差で計算する）
-    if (window.matchMedia('(max-width: 899px)').matches) {
-      const list = panel.querySelector<HTMLElement>('.jr-list')
-      if (list) {
-        const top = list.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop - 8
-        panel.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
-      }
+  if (j) fitPts(j.legs.flatMap(legPts))
+  // スマホでは地図が上に固定されているので、結果が地図のすぐ下に来るまで送る。
+  // 見つかったときは結果の一覧（.jr-list）の先頭、見つからなかったときは乗りつぎ検索のカード（.jr-card）の先頭
+  // （送らないと画面がいちばん上のままで、「見つかりませんでした」や電話の案内が下に隠れて気づけない）。
+  // offsetTop はページ上端からの距離になるので、panel との位置の差で計算する
+  if (window.matchMedia('(max-width: 899px)').matches) {
+    const target = panel.querySelector<HTMLElement>(j ? '.jr-list' : '.jr-card')
+    if (target) {
+      const top = target.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop - 8
+      panel.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
     }
   }
 }
@@ -1162,6 +1162,13 @@ function onSearchAction(btn: HTMLElement): void {
   }
 }
 
+/** プレビュー（#preview）の、上の見出しとタブの名前。選んでいるエリアの名前で書く */
+function setPreviewHeading(): void {
+  const name = area.name || '作成中のサービス'
+  sub.textContent = `${data.view.agencyName ? data.view.agencyName + ' ' : ''}「${name}」のプレビュー`
+  document.title = `うちから乗れる？ — ${name}（プレビュー）`
+}
+
 async function main(): Promise<void> {
   if (location.hash === '#preview') {
     // 作成画面からのプレビュー（src/preview.ts が localStorage に置いたデータ）
@@ -1176,9 +1183,7 @@ async function main(): Promise<void> {
     }
     data = { view: normalizeView(p.view), notices: p.notices }
     area = data.view.areas[0]
-    const name = area.name || '作成中のサービス'
-    sub.textContent = `${p.view.agencyName ? p.view.agencyName + ' ' : ''}「${name}」のプレビュー`
-    document.title = `うちから乗れる？ — ${name}（プレビュー）`
+    setPreviewHeading()
   } else if (location.hash === '#tamura') {
     // 実例（田村市）。作成画面の「実例（田村市）」と同じデータを、プレビューと同じ道筋（書き出し → 読み込み）で表示する
     data = { view: normalizeView(readFlexFiles(buildFlexFiles(tamuraService()))), tamura: true }
@@ -1230,6 +1235,8 @@ async function main(): Promise<void> {
     const btn = t.closest<HTMLElement>('[data-area]')
     if (!btn) return
     area = data.view.areas[Number(btn.dataset.area)]
+    // プレビューの見出しとタブ名は、選んでいるエリアの名前に合わせる（同梱データと実例の見出しは変えない）
+    if (!data.source && !data.tamura) setPreviewHeading()
     renderMap()
     renderPanel()
     fitArea()

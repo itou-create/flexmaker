@@ -1,9 +1,10 @@
 // オープニング画面。起動時に全面に出し、「はじめる」か「サンプルで試す」で閉じる。
-// パネルの「使い方」からいつでも開き直せる。入力データには触らない（サンプル読み込みを除く）。
+// パネルの「使い方」からいつでも開き直せる。入力データには触らない（サンプル読み込みを除く。自分の入力があれば確認してから）。
 
 import { exampleService } from '../gtfs/example'
 import { setState } from '../state'
 import { fitToService } from './map'
+import { confirmLoadSample } from './loadSample'
 
 let root: HTMLElement
 
@@ -52,6 +53,8 @@ export function mountIntro(el: HTMLElement): void {
     const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-intro]')
     if (!btn) return
     if (btn.dataset.intro === 'example') {
+      // 自分で入力した内容があるときは確認する。やめたら、この画面のまま
+      if (!confirmLoadSample()) return
       setState({ service: exampleService(), draftPolygon: [], mapMode: 'none', issues: null })
       fitToService()
     }

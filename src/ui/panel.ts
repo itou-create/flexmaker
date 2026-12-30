@@ -17,6 +17,7 @@ import { contactLineHtml } from '../viewText'
 import { PATTERN_LABEL, type Agency, type DemandArea, type OperationPattern, type ValidationIssue } from '../types'
 import { fitToAll, fitToService } from './map'
 import { LOGO_SVG, showIntro } from './intro'
+import { confirmLoadSample } from './loadSample'
 
 const DAY_LABEL = ['月', '火', '水', '木', '金', '土', '日']
 
@@ -572,12 +573,14 @@ function onClick(e: Event): void {
       break
     }
     case 'load-example':
+      if (!confirmLoadSample()) break
       setState({ service: exampleService(), activeArea: 0, draftPolygon: [], mapMode: 'none', issues: null })
       fitToService()
       break
     case 'load-tamura':
       // 実在の運行要領から起こした実例（src/gtfs/tamura.ts に出典と注意書き）。
       // 4エリア・運休日・朝便の前日締切が全部入っているので、機能のショーケースも兼ねる
+      if (!confirmLoadSample()) break
       setState({ service: tamuraService(), activeArea: 0, draftPolygon: [], mapMode: 'none', issues: null })
       fitToService()
       break
