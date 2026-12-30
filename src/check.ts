@@ -33,7 +33,7 @@ import {
 } from './transit/timetable.ts'
 import { rideFromStation, searchNextDays, viaStationNextDays, type Journey, type Leg, type Pt, type Station, type StationResult } from './transit/router.ts'
 import { buildRailNet, railLegShape, type RailNet } from './transit/railPath.ts'
-import { journeysHtml, noResultHtml, stationJourneyHtml } from './transit/journeyView.ts'
+import { journeysHtml, noResultHtml, stationJourneyHtml, type StationArriveView } from './transit/journeyView.ts'
 import {
   ODPT_TOP_URL,
   REPO_TOP_URL,
@@ -157,6 +157,16 @@ let stationResult: StationResult | null = null
  * 出発地か行き先を変えたら空に戻す。端末にも保存しない
  */
 let stationArrive = ''
+/**
+ * 日にち・時刻の入力欄（date / time）をキーボードで打っているあいだの扱い。
+ * この種の入力欄は、打っている途中でも値がそろうたびに change が起きる（「0826」の3文字目で 08:02、年の1文字目で 0002年）。
+ * そこで欄を作り直すと、入力中の状態が外れて残りの文字が入らない。キーを押してから「打ち終わる」まで
+ * （欄を離れる・Enter を押す・TYPING_IDLE_MS のあいだ続きを打たない）は、調べ直しも、画面を送るのも待つ。
+ * キーを押さずに値が変わったとき（スマホの時刻えらび、時計のボタンから選んだとき）は、待たずにすぐ反映する
+ */
+const TYPING_IDLE_MS = 1500
+/** いまキーボードで打っている入力欄。changed は、打っているあいだに値が変わったか。打っていなければ null */
+let typing: { el: HTMLInputElement; timer: number; changed: boolean } | null = null
 /**
  * 駅の位置（同梱 public/data/stations.json。scripts/build-stations.mjs が国土数値情報の鉄道データから作る）。
  * 通常の検索で見つからなかったときにだけ読む
@@ -1005,6 +1015,63 @@ function feedStatusHtml(): string {
     <p class="check-small">載っているのは、国のリポジトリと公共交通オープンデータセンターで公開されている時刻表です。公開されていないバス会社の路線は調べられません。</p></details>`
 }
 
+/** 「◯◯駅に着く時刻」の欄の中身と、その時刻から先のデマンド交通（計算は router.ts の rideFromStation）。欄を置かない案内なら undefined */
+function stationArriveView(sr: StationResult): StationArriveView | undefined {
+  const open = sr.journey.dir === 'in' ? sr.journey.legs.find((l) => l.kind === 'flexOpen') : undefined
+  if (!open || open.kind !== 'flexOpen') return undefined
+  const sec = stationArrive ? parseHm(stationArrive) * 60 : undefined
+  return { value: stationArrive, sec, onward: sec === undefined ? undefined : rideFromStation(open, sec, sr.date) }
+}
+
+/**
+ * 駅に着く時刻が変わったとき：駅から先（デマンド交通）の行だけを書き替える。
+ * 入力欄は作り直さない（作り直すと、キーボードで打っている途中の状態が外れて、続きの文字が入らない）
+ */
+function refreshStationRow(): void {
+  const old = panel.querySelector('.jr-station .jr-flex')
+  if (!stationResult || !old) return
+  const tpl = document.createElement('template')
+  tpl.innerHTML = stationJourneyHtml(stationResult.journey, { arrive: stationArriveView(stationResult) })
+  const row = tpl.content.querySelector('.jr-flex')
+  if (row) old.replaceWith(row)
+}
+
+/**
+ * 駅から先の行が欄の下にはみ出すときだけ、入力欄の見出しが欄の上に隠れない範囲で、はみ出した分を送る
+ * （スマホは欄が低く、時刻を入れた直後に「着く時刻」が下に隠れるため）
+ */
+function showStationRow(): void {
+  const row = panel.querySelector<HTMLElement>('.jr-station .jr-flex')
+  const label = panel.querySelector<HTMLElement>('.jr-arrive')
+  if (!row || !label) return
+  const pr = panel.getBoundingClientRect()
+  const over = row.getBoundingClientRect().bottom - pr.bottom + 8
+  const room = label.getBoundingClientRect().top - pr.top - 8
+  if (over > 0) panel.scrollTo({ top: panel.scrollTop + Math.max(0, Math.min(over, room)), behavior: 'instant' })
+}
+
+/** 日にち・出発したい時刻の入力欄の値で調べ直す（キーボードで打っている途中には呼ばない） */
+function applyWhen(el: HTMLInputElement): void {
+  const key = el.dataset.act === 'when-date' ? 'date' : 'time'
+  const v = el.value || nowRounded[key]
+  // 打ち直して元と同じ値になったときは、調べ直さない
+  if (el.value !== '' && v === when[key]) return
+  when[key] = v
+  void runSearch()
+}
+
+/** キーボードで打ち終わった：待っていた反映（調べ直し、または画面を送る）を1回だけ行う */
+function finishTyping(): void {
+  if (!typing) return
+  const { el, timer, changed } = typing
+  window.clearTimeout(timer)
+  typing = null
+  if (!el.isConnected) return
+  if (el.dataset.act === 'station-arrive') {
+    if (changed) showStationRow()
+  } else applyWhen(el)
+}
+
 function searchCard(): string {
   if (!picked) return ''
   let destLine: string
@@ -1051,12 +1118,7 @@ function searchCard(): string {
       const dateText = sr.shifted ? `${askedText} には行き方がありません。${dateLabel(sr.date)} の行き方です。` : `${dateLabel(asked)} の行き方です。`
       // 途中までの案内を出すときは、見つからない理由（乗り場まで遠い、など）は出さない（話が食い違うため）
       // 駅に着く時刻が入っていれば、駅から先のデマンド交通の時刻を出す（計算は router.ts の rideFromStation）
-      const open = sr.journey.dir === 'in' ? sr.journey.legs.find((l) => l.kind === 'flexOpen') : undefined
-      const arriveSec = stationArrive ? parseHm(stationArrive) * 60 : undefined
-      const arrive =
-        open && open.kind === 'flexOpen'
-          ? { value: stationArrive, sec: arriveSec, onward: arriveSec === undefined ? undefined : rideFromStation(open, arriveSec, sr.date) }
-          : undefined
+      const arrive = stationArriveView(sr)
       // Google マップのリンクには日にちを渡せないので、案内の日が今日でないときは文で伝える
       const mapDate = ymdDash(sr.date) === ymdDash(new Date()) ? undefined : dateLabel(sr.date)
       // 鉄道などの線を線路の形に沿って描いたときは、鉄道の行に「線は線路の目安です」と書く
@@ -1120,6 +1182,12 @@ function stationSourceHtml(): string {
 }
 
 function renderPanel(): void {
+  // 描き直すと入力欄ごと作り直す。キーボードで打っている途中だったら、ここで打ち切る（待っていた調べ直しはしない）。
+  // 作り直しで欄が消えるときにも focusout が起きるので、先に打ち切っておかないと、描き直しの最中に調べ直しが始まる
+  if (typing) {
+    window.clearTimeout(typing.timer)
+    typing = null
+  }
   const s = data.source
   const b = area.booking
   const windows = windowsText(area)
@@ -1346,33 +1414,19 @@ async function main(): Promise<void> {
     const el = ev.target as HTMLInputElement | HTMLSelectElement
     switch (el.dataset.act) {
       case 'when-date':
-        when.date = el.value || nowRounded.date
-        void runSearch()
-        break
       case 'when-time':
-        when.time = el.value || nowRounded.time
-        void runSearch()
+        // キーボードで打っている途中は調べ直さない（打ち終わってから finishTyping が1回だけ調べる）
+        if (typing?.el === el) typing.changed = true
+        else applyWhen(el as HTMLInputElement)
         break
-      case 'station-arrive': {
-        // 駅に着く時刻（利用者が入れたもの）。調べ直しはせず、駅から先の行だけ描き直す。画面の位置は動かさない
+      case 'station-arrive':
+        // 駅に着く時刻（利用者が入れたもの）。調べ直しはせず、入力欄も作り直さず、駅から先の行だけ書き替える。
+        // 画面を送るのは、キーボードで打っているあいだは待ち、打ち終わってから（選んで入れたときは、すぐ）
         stationArrive = el.value
-        const top = panel.scrollTop
-        renderPanel()
-        // 描き直しても画面の位置は変えない。駅から先の行が欄の下にはみ出すときだけ、入力欄の見出しが欄の上に
-        // 隠れない範囲で、はみ出した分を送る（スマホは欄が低く、入れた直後に「着く時刻」が下に隠れるため）
-        let next = top
-        const row = panel.querySelector<HTMLElement>('.jr-station .jr-flex')
-        const label = panel.querySelector<HTMLElement>('.jr-arrive')
-        if (row && label) {
-          panel.scrollTo({ top, behavior: 'instant' })
-          const pr = panel.getBoundingClientRect()
-          const over = row.getBoundingClientRect().bottom - pr.bottom + 8
-          const room = label.getBoundingClientRect().top - pr.top - 8
-          if (over > 0) next = top + Math.max(0, Math.min(over, room))
-        }
-        panel.scrollTo({ top: next, behavior: 'instant' })
+        refreshStationRow()
+        if (typing?.el === el) typing.changed = true
+        else showStationRow()
         break
-      }
       case 'dest-stop': {
         const m = /^f:([-\d.]+),([-\d.]+)$/.exec(el.value)
         if (!m) return
@@ -1385,6 +1439,29 @@ async function main(): Promise<void> {
         break
       }
     }
+  })
+
+  // 日にち・時刻をキーボードで打っているあいだ（TYPING_IDLE_MS の説明を参照）
+  panel.addEventListener('keydown', (ev) => {
+    const el = ev.target as HTMLInputElement
+    const act = el.dataset?.act
+    if (act !== 'when-date' && act !== 'when-time' && act !== 'station-arrive') return
+    if (ev.key === 'Enter') {
+      finishTyping()
+      return
+    }
+    if (typing && typing.el !== el) finishTyping()
+    if (typing) window.clearTimeout(typing.timer)
+    const timer = window.setTimeout(() => {
+      // 日にち・出発したい時刻の欄が空（消して打ち直している途中）なら、まだ確定しない。
+      // 続きを打つか、欄を離れるか、Enter を押したときに確定する
+      if (typing?.el === el && el.value === '' && act !== 'station-arrive') return
+      finishTyping()
+    }, TYPING_IDLE_MS)
+    typing = { el, timer, changed: typing?.changed ?? false }
+  })
+  panel.addEventListener('focusout', (ev) => {
+    if (typing && ev.target === typing.el) finishTyping()
   })
 
   // CSS の適用が一瞬遅れて、この時点でも地図のコンテナが 0px のことがある
