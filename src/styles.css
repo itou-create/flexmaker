@@ -714,6 +714,100 @@ body.intro-open { overflow: hidden; }
   gap: 12px;
   align-content: start;
 }
+/* 欄の中身（check.ts の renderPanel が描き直す）。検索バー（.place-slot）はこの外・この上にある */
+.check-body {
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+/* ── 住民ページ：出発地・目的地を文字で探す検索バー（src/placeBar.ts） ── */
+.place-slot { min-width: 0; }
+.place-slot[hidden] { display: none; }
+.place-bar {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-card);
+}
+/* 見出し・入力欄・「消す」を横に並べ、候補の一覧は入力欄のすぐ下に、枠いっぱいの幅で出す */
+.place-field {
+  display: grid;
+  grid-template-columns: 3.2em minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+}
+.place-label { font-size: 15px; font-weight: 700; color: var(--green-deep); }
+.place-field .place-input { height: 46px; }          /* 文字は 16px（input の共通の指定） */
+.place-clear {
+  visibility: hidden;                                /* 欄が空のあいだは見せない（場所は取っておき、入力欄の幅を変えない） */
+  height: 46px;
+  padding: 0 12px;
+  font-size: 15px;
+  border-color: var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--ink-2);
+}
+.place-clear.shown { visibility: visible; }
+.place-list {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+  background: var(--surface);
+  border: 2px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.place-list[hidden] { display: none; }
+.place-opts { margin: 0; padding: 0; list-style: none; }
+.place-opt {
+  display: grid;
+  align-content: center;
+  min-height: 48px;
+  padding: 5px 12px;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+.place-opt:first-child { border-top: 0; }
+.place-opt:hover { background: var(--green-tint); }
+.place-opt.active { background: var(--green-soft); box-shadow: inset 4px 0 0 var(--green); }
+.place-opt.busy { opacity: 0.55; }
+.place-name { font-size: 16px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.place-addr { font-size: 13px; line-height: 1.35; color: var(--ink-2); overflow-wrap: anywhere; }
+.place-none { margin: 0; padding: 10px 12px; font-size: 15px; color: var(--ink-2); }
+/* Google の候補を出すときの表記（Google Maps Platform の決まり：Roboto か sans-serif、400、12〜16px、#5e5e5e、折り返さない） */
+.place-attr {
+  padding: 3px 12px 4px;
+  border-top: 1px solid var(--line);
+  text-align: right;
+  font-family: Roboto, sans-serif;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 400;
+  letter-spacing: normal;
+  line-height: 1.5;
+  color: #5e5e5e;
+  white-space: nowrap;
+}
+.place-credit { margin: 0; font-size: 12px; color: var(--ink-2); }
+.place-credit[hidden] { display: none; }
+/* スマホ：欄に入っているあいだは、画面のいちばん上に重ねる（キーボードが出ても、入力欄と候補が隠れないように） */
+.place-bar.place-compact {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 3000;
+  max-height: 100vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-width: 0 0 1px;
+  border-radius: 0 0 var(--radius) var(--radius);
+  box-shadow: var(--shadow);
+}
 .check-card {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -1156,8 +1250,7 @@ a.link-a:hover { background: var(--green-tint); }
   box-shadow: var(--shadow);
 }
 .jr-btn:hover { background: var(--green-deep); border-color: var(--green-deep); }
-.jr-or { display: block; font-size: 14px; color: var(--ink-2); }
-.jr-select, .jr-when input {
+.jr-when input {
   display: block;
   width: 100%;
   margin-top: 4px;
@@ -1169,7 +1262,7 @@ a.link-a:hover { background: var(--green-tint); }
   border: 2px solid transparent;
   border-radius: var(--radius-sm);
 }
-.jr-select:focus-visible, .jr-when input:focus-visible { outline: none; border-color: var(--green); background: var(--surface); }
+.jr-when input:focus-visible { outline: none; border-color: var(--green); background: var(--surface); }
 .jr-when { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; font-size: 14px; color: var(--ink-2); }
 @media (max-width: 380px) { .jr-when { grid-template-columns: 1fr; } }
 .jr-mini {

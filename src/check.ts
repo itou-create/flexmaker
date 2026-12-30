@@ -49,6 +49,9 @@ import {
   type RepoFeed,
 } from './transit/sources.ts'
 import { hasOdptToken } from './odptToken.ts'
+import { matchLocalPlaces, type LocalPlace } from './localPlaces.ts'
+import { placeSuggestDisabled } from './placeSuggest.ts'
+import { mountPlaceBar, type PickedPlace } from './placeBar.ts'
 
 interface DemoSource {
   municipality: string
@@ -119,16 +122,25 @@ app.innerHTML = `
       </div>
       <div class="map-road-note" id="map-road-note" hidden>デマンド交通の線は道順の目安です。実際に走る道とは違うことがあります。</div>
     </div>
-    <div id="check-panel" class="check-panel"></div>
+    <div id="check-panel" class="check-panel">
+      <div class="place-slot" id="place-slot" hidden></div>
+      <div class="check-body" id="check-body"></div>
+    </div>
   </div>
 `
 
+/** 地図の下（パソコンでは右）の、縦に送れる欄。いちばん上に検索バー（#place-slot）、その下に renderPanel が描く中身（#check-body） */
 const panel = document.getElementById('check-panel')!
+/** renderPanel が描き直す場所。検索バーはこの外にあるので、描き直しても入力欄は作り直されない */
+const panelBody = document.getElementById('check-body')!
+const placeSlot = document.getElementById('place-slot')!
 const sub = document.getElementById('check-sub')!
 
 let data: DemoData
 let area: ViewArea
 let picked: { lat: number; lon: number } | null = null
+/** 検索バーの「出発地」の欄に出す名前（候補から選んだ名前、または「地図で選んだ場所」）。経路の文面には使わない */
+let originLabel = ''
 
 // ── 乗り継ぎ検索（どこへ行く？）の状態 ─────────
 // 行き先は地図を押すか、乗り降りできる場所の一覧から選ぶ。時刻表は Flex（この画面のデータ）に
@@ -208,6 +220,8 @@ const STATIONS_SOURCE = {
 /** 歩ける距離の目安（m）。出発地→乗り場、停留所→行き先 */
 const ACCESS_M = 1500
 let searching = false
+/** 検索の通し番号。調べているあいだに出発地・行き先が変わったり消されたりしたら、古い検索の結果は捨てる */
+let searchSeq = 0
 let selectedJourney = 0
 const nowRounded = ((): { date: string; time: string } => {
   const d = new Date(Date.now() + 5 * 60000)
@@ -269,17 +283,15 @@ let gLines: any[] = []
 
 /** 地図のタップ（両エンジン共通の処理） */
 function handleTap(lat: number, lon: number): void {
+  if (pickMode === 'dest') setDest(lat, lon, '地図で選んだ場所')
+  else setOrigin(lat, lon, '地図で選んだ場所')
+}
+
+/** 出発地（乗りたい場所）を決める。地図を押したときも、検索バーの候補から選んだときも、ここを通る */
+function setOrigin(lat: number, lon: number, label: string): void {
   stationArrive = ''
-  if (pickMode === 'dest') {
-    dest = { lat, lon, name: '地図で選んだ場所' }
-    pickMode = 'origin'
-    document.getElementById('map-hint')?.setAttribute('hidden', '')
-    void runSearch()
-    renderMap()
-    renderPanel()
-    return
-  }
   picked = { lat, lon }
+  originLabel = label
   if (dest) void runSearch()
   // 押した場所が別のエリアの区域の中なら、そのエリアに切り替える
   // （住民はエリアの境目を知らないので、地図に任せる）
@@ -290,6 +302,20 @@ function handleTap(lat: number, lon: number): void {
   renderMap()
   renderPanel()
   document.getElementById('map-hint')?.setAttribute('hidden', '')
+  placeBar.sync()
+}
+
+/** 行き先を決める。地図を押したときも、検索バーの候補から選んだときも、ここを通る */
+function setDest(lat: number, lon: number, name: string): void {
+  stationArrive = ''
+  dest = { lat, lon, name }
+  pickMode = 'origin'
+  // 出発地がまだのとき（検索バーで目的地を先に入れたとき）は、「乗りたい場所を押してください」の案内を残す
+  if (picked) document.getElementById('map-hint')?.setAttribute('hidden', '')
+  void runSearch()
+  renderMap()
+  renderPanel()
+  placeBar.sync()
 }
 
 /** Google の地図を試す。キー無し・読み込み失敗・認証エラー（API未有効等）なら false */
@@ -918,10 +944,13 @@ function ensureTimetable(): Promise<Timetable> {
 
 async function runSearch(): Promise<void> {
   if (!picked || !dest) return
+  const seq = ++searchSeq
   searching = true
   journeys = null
   renderPanel()
   const t = await ensureTimetable()
+  // 待っているあいだに、出発地・行き先が変わった（消された）ら、この検索は捨てる
+  if (seq !== searchSeq || !picked || !dest) return
   const [y, mo, d] = when.date.split('-').map(Number)
   const [h, mi] = when.time.split(':').map(Number)
   const date = new Date(y, mo - 1, d)
@@ -933,12 +962,14 @@ async function runSearch(): Promise<void> {
   stationResult = null
   if (journeys.length === 0) {
     const stations = await loadStations()
+    if (seq !== searchSeq || !picked || !dest) return
     stationResult = viaStationNextDays(t, { ...picked, name: '乗りたい場所' }, dest, stations, { date, depSec: h * 3600 + mi * 60, accessM: ACCESS_M })
     // 鉄道などの区間の線を、線路の形に沿わせる（出発地にいちばん近い駅から、範囲の中の駅まで）。
     // 線路の形は、途中までの案内を出すときにだけ読む。読めない・つながらない・150km を超えるときは直線のまま
     const rail = stationResult?.journey.legs.find((l) => l.kind === 'rail')
     if (rail && rail.kind === 'rail') {
       const net = await loadRailNet()
+      if (seq !== searchSeq) return
       const shape = net ? railLegShape(net, stations, rail) : null
       if (shape) railShapes.set(rail, shape)
     }
@@ -1034,42 +1065,6 @@ function quickDestinations(): { name: string; lat: number; lon: number }[] {
   }
   for (const k of KEYS) for (const st of nearby) if (st.name.includes(k)) consider(st.name, st.lat, st.lon)
   return out
-}
-
-/** 行き先の候補（この画面のデマンド交通で降りられる場所＋検索の箱に入る路線バスの停留所。同じ名前は1つ） */
-function destOptions(): string {
-  const groups: { label: string; items: { key: string; name: string }[] }[] = []
-  const seen = new Set<string>()
-  const flexItems: { key: string; name: string }[] = []
-  for (const st of data.view.areas.flatMap((a) => a.alight.stops)) {
-    if (seen.has(st.name)) continue
-    seen.add(st.name)
-    flexItems.push({ key: `f:${st.lat},${st.lon}`, name: st.name })
-  }
-  if (flexItems.length) groups.push({ label: 'デマンド交通で降りられる場所', items: flexItems })
-  if (tt) {
-    const nearby = fixedStopsNearby()
-    tt.sources.forEach((src, i) => {
-      if (src.kind !== 'fixed') return
-      const items: { key: string; name: string }[] = []
-      for (const st of nearby) {
-        if (st.feed !== i || seen.has(st.name)) continue
-        seen.add(st.name)
-        items.push({ key: `f:${st.lat},${st.lon}`, name: st.name })
-      }
-      items.sort((a, b) => a.name.localeCompare(b.name, 'ja'))
-      if (items.length) groups.push({ label: `${src.label}の停留所`, items })
-    })
-  }
-  const sel = dest ? `f:${dest.lat},${dest.lon}` : ''
-  return groups
-    .map(
-      (g) =>
-        `<optgroup label="${esc(g.label)}">${g.items
-          .map((it) => `<option value="${esc(it.key)}" data-name="${esc(it.name)}" ${it.key === sel ? 'selected' : ''}>${esc(it.name)}</option>`)
-          .join('')}</optgroup>`,
-    )
-    .join('')
 }
 
 /** 乗りつぎに使っている時刻表（自動で選んだもの）を小さく示す。時刻表の無いデータは出さない */
@@ -1168,9 +1163,6 @@ function searchCard(): string {
           : ''
       }
       <button type="button" class="jr-btn" data-act="pick-dest">🗺 行き先を地図で押す</button>
-      <label class="jr-or">または、場所の名前から
-        <select data-act="dest-stop" class="jr-select"><option value="">選んでください</option>${destOptions()}</select>
-      </label>
     </div>`
   }
   const whenLine = `<div class="jr-when">
@@ -1226,6 +1218,98 @@ function searchCard(): string {
     ${feedStatusHtml()}
   </section>`
 }
+
+// ── 検索バー（出発地・目的地を文字で探す）────────────
+// 入力欄と候補の一覧は src/placeBar.ts。ここでは、候補の出どころ（手元のデータ）と、選んだあとの処理をつなぐ。
+// 出発地を選んだときは、地図を押したときと同じ処理（setOrigin）を通す。
+
+/** 駅（stations.json）を、検索バーの候補の形にしたもの。検索バーの欄に初めて入ったときに読む */
+let stationPlaces: LocalPlace[] = []
+let stationPlacesAsked = false
+function loadStationPlaces(): void {
+  if (stationPlacesAsked) return
+  stationPlacesAsked = true
+  void loadStations().then((stations) => {
+    stationPlaces = stations.map((st) => ({ name: `${st.name}駅`, note: '駅', lat: st.lat, lon: st.lon, kind: 2 as const }))
+    // 打っている途中に読み終わったら、出している候補に駅を足す
+    placeBar.refresh()
+  })
+}
+
+/** 検索バーの候補にする、手元のデータの場所：デマンド交通の乗り場・降り場、近くのバス停（時刻表が読めていれば）、駅 */
+function localPlaces(): LocalPlace[] {
+  const out: LocalPlace[] = []
+  const demand = new Map<string, { st: ViewStop; board: boolean; alight: boolean }>()
+  for (const a of data.view.areas) {
+    for (const [stops, side] of [
+      [a.board.stops, 'board'],
+      [a.alight.stops, 'alight'],
+    ] as const) {
+      for (const st of stops) {
+        const key = `${st.name}@${st.lat},${st.lon}`
+        const cur = demand.get(key) ?? { st, board: false, alight: false }
+        cur[side] = true
+        demand.set(key, cur)
+      }
+    }
+  }
+  for (const { st, board, alight } of demand.values()) {
+    const note = board && alight ? 'デマンド交通の乗り場・降り場' : board ? 'デマンド交通の乗り場' : 'デマンド交通の降り場'
+    out.push({ name: st.name, note, lat: st.lat, lon: st.lon, kind: 0 })
+  }
+  for (const st of fixedStopsNearby()) out.push({ name: st.name, note: `${tt!.sources[st.feed]?.label ?? '路線バス'}の停留所`, lat: st.lat, lon: st.lon, kind: 1 })
+  for (const p of stationPlaces) out.push(p)
+  return out
+}
+
+/** いま見ているエリアの中心（乗り場と区域を囲む箱のまん中）。候補を近い順に並べるときと、Google の候補を優先して探す中心に使う */
+function areaCenter(): { lat: number; lon: number } {
+  const pts = ptsOf(area)
+  if (pts.length === 0) return { lat: 36.2, lon: 138.3 }
+  let [s, w, n, e] = [Infinity, Infinity, -Infinity, -Infinity]
+  for (const [lat, lon] of pts) {
+    s = Math.min(s, lat)
+    n = Math.max(n, lat)
+    w = Math.min(w, lon)
+    e = Math.max(e, lon)
+  }
+  return { lat: (s + n) / 2, lon: (w + e) / 2 }
+}
+
+/** 検索バーの「消す」と、行き先の「消す」：その欄の場所を消す。調べている途中の検索と、出ていた結果も捨てる */
+function clearPlace(field: 'origin' | 'dest'): void {
+  searchSeq++
+  searching = false
+  journeys = null
+  stationResult = null
+  stationArrive = ''
+  if (field === 'origin') {
+    picked = null
+    originLabel = ''
+  } else dest = null
+  renderPanel()
+  renderMap()
+  placeBar.sync()
+}
+
+const placeBar = mountPlaceBar(placeSlot, panel, {
+  local: (query) => matchLocalPlaces(query, localPlaces(), areaCenter(), 3),
+  // Google の候補は、Google の地図と一緒にだけ使う（地理院地図のときは呼ばない）
+  useGoogle: () => !!gmap && !placeSuggestDisabled(),
+  center: () => {
+    const c = areaCenter()
+    return { lat: c.lat, lng: c.lon }
+  },
+  label: (field) => (field === 'origin' ? (picked ? originLabel : '') : (dest?.name ?? '')),
+  onFocus: loadStationPlaces,
+  onSelect: (field, place) => {
+    if (field === 'origin') setOrigin(place.lat, place.lon, place.name)
+    else setDest(place.lat, place.lon, place.name)
+    // 選んだ場所の周囲まで寄せる。出発地と目的地がそろって経路が出たら、検索のあとで経路全体に寄せ直す（runSearch）
+    focusPlace(place)
+  },
+  onClear: clearPlace,
+})
 
 /** 乗り継ぎに使った路線バス等の出典（CC BY の表示義務） */
 /**
@@ -1341,7 +1425,7 @@ function renderPanel(): void {
     )
     .join('')
 
-  panel.innerHTML = `
+  panelBody.innerHTML = `
     ${s || data.tamura ? '' : '<div class="check-preview-band">プレビュー — 作成中のデータを表示しています</div>'}
     ${noticeBands}
     ${areaChips}
@@ -1385,14 +1469,11 @@ function onSearchAction(btn: HTMLElement): void {
       pickMode = 'origin'
       void runSearch()
       renderMap()
+      // 検索バーの「目的地」の欄に、その名前を入れる
+      placeBar.sync()
       break
     case 'clear-dest':
-      dest = null
-      journeys = null
-      stationResult = null
-      stationArrive = ''
-      renderPanel()
-      renderMap()
+      clearPlace('dest')
       break
     case 'when-tomorrow': {
       const d = new Date()
@@ -1419,7 +1500,7 @@ async function main(): Promise<void> {
     const p = loadPreview()
     if (!p || p.view.areas.length === 0) {
       sub.textContent = 'プレビューのデータが見つかりません'
-      panel.innerHTML = `<section class="check-card">
+      panelBody.innerHTML = `<section class="check-card">
         <h2>プレビューのデータがありません</h2>
         <p class="check-big">作成画面の「住民ページで見る」ボタンから開いてください。</p>
       </section>`
@@ -1448,8 +1529,11 @@ async function main(): Promise<void> {
   }
   pickDefaultWhen()
   // 文面を先に出してから地図を起こす（Google の判定に1〜2秒かかるため）
+  placeSlot.hidden = false
   renderPanel()
   await mountMap()
+  // 名前だけでなく住所でも探せるのは、Google の候補を使えるとき（Google マップで表示しているとき）だけ
+  placeBar.setPlaceholder(gmap ? '名前や住所で探す' : '駅や停留所の名前')
   renderMap()
 
   // 時刻表は先に組み始めておく（路線バスの読み込みに数秒かかるため）
@@ -1503,17 +1587,6 @@ async function main(): Promise<void> {
         if (typing?.el === el) typing.changed = true
         else showStationRow()
         break
-      case 'dest-stop': {
-        const m = /^f:([-\d.]+),([-\d.]+)$/.exec(el.value)
-        if (!m) return
-        const opt = (el as HTMLSelectElement).selectedOptions[0]
-        dest = { lat: Number(m[1]), lon: Number(m[2]), name: opt?.dataset.name ?? '選んだ場所' }
-        stationArrive = ''
-        pickMode = 'origin'
-        void runSearch()
-        renderMap()
-        break
-      }
     }
   })
 
@@ -1626,6 +1699,68 @@ function mapOverlayBottom(withNote: boolean): number {
     if (hidden) el.setAttribute('hidden', '')
   }
   return bottom
+}
+
+/** 候補から選んだ場所に寄せるときの、いちばん大きい拡大（寄りすぎない大きさ）。周囲の範囲が無い場所（駅・停留所など）はこの大きさ */
+const PLACE_ZOOM = 16
+
+/** メルカトル図法での位置（0〜1）。Google マップも地理院地図も、拡大 z のとき全体が 256×2^z px */
+const mercX = (lon: number): number => (lon + 180) / 360
+const mercY = (lat: number): number => {
+  const sin = Math.sin((lat * Math.PI) / 180)
+  return 0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)
+}
+const mercLat = (y: number): number => (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180) / Math.PI
+
+/**
+ * 候補から選んだ場所を見せる、地図の中心と拡大。
+ * 周囲の範囲（viewport）があれば、それと場所の点が、余白を除いた中に入るいちばん大きい拡大（PLACE_ZOOM まで）。無ければ PLACE_ZOOM。
+ * 余白が上下左右でちがうぶん、中心をずらす（上の余白が大きければ、場所は地図のまん中より下に来る）
+ */
+function placeView(
+  p: PickedPlace,
+  w: number,
+  h: number,
+  pad: { top: number; right: number; bottom: number; left: number },
+): { lat: number; lon: number; zoom: number } {
+  let zoom = PLACE_ZOOM
+  let cx = mercX(p.lon)
+  let cy = mercY(p.lat)
+  const vp = p.viewport
+  if (vp) {
+    const x0 = Math.min(mercX(vp.west), cx)
+    const x1 = Math.max(mercX(vp.east), cx)
+    const y0 = Math.min(mercY(vp.north), cy)
+    const y1 = Math.max(mercY(vp.south), cy)
+    const availW = Math.max(1, w - pad.left - pad.right)
+    const availH = Math.max(1, h - pad.top - pad.bottom)
+    const fit = Math.floor(Math.log2(Math.min(availW / (256 * Math.max(x1 - x0, 1e-9)), availH / (256 * Math.max(y1 - y0, 1e-9)))))
+    zoom = Math.max(3, Math.min(PLACE_ZOOM, fit))
+    cx = (x0 + x1) / 2
+    cy = (y0 + y1) / 2
+  }
+  const size = 256 * 2 ** zoom
+  return {
+    lat: mercLat(cy - (pad.top - pad.bottom) / 2 / size),
+    lon: (cx - (pad.left - pad.right) / 2 / size) * 360 - 180,
+    zoom,
+  }
+}
+
+/**
+ * 検索バーの候補から選んだ場所の、周囲が分かる大きさまで地図を寄せる（地図を押して選んだときは寄せない）。
+ * 上の余白は、経路に寄せるとき（fitRoute）と同じ考え方：凡例（と、出ていれば注意書き）の下に、場所の印がまるごと収まる大きさ
+ */
+function focusPlace(p: PickedPlace): void {
+  const el = document.getElementById('map')!
+  if ((!gmap && !lmap) || el.clientWidth === 0 || el.clientHeight === 0) return
+  const noteShown = !(document.getElementById('map-road-note')?.hasAttribute('hidden') ?? true)
+  const top = mapOverlayBottom(noteShown) + (gmap ? MARK_UP_GOOGLE : MARK_UP_LEAFLET)
+  const v = placeView(p, el.clientWidth, el.clientHeight, { top, right: FIT_PAD, bottom: FIT_PAD, left: FIT_PAD })
+  if (gmap) {
+    gmap.setZoom(v.zoom)
+    gmap.setCenter({ lat: v.lat, lng: v.lon })
+  } else if (lmap) lmap.setView([v.lat, v.lon], v.zoom, { animate: false })
 }
 
 /** 見ているエリアの乗り場と区域の全体が入るように寄せる */
