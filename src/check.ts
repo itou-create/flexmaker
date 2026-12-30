@@ -20,6 +20,7 @@ import { CONTACT_URL, bookingText, contactLineHtml, daysText, windowsText } from
 import { bookingNow, runsOn } from './bookingNow'
 import { getGoogleMapsKey } from './mapsKey'
 import { createGoogleMap, gapi } from './gmaps'
+import { fetchRoadPath, roadPathKnown, type RoadMode, type RoadPt } from './roadPath'
 import type { NoticeItem } from './types'
 import {
   addFixedFeed,
@@ -115,6 +116,7 @@ app.innerHTML = `
         <span><i class="lg lg-walk"></i>歩く</span>
         <span><i class="lg lg-rail"></i>鉄道など</span>
       </div>
+      <div class="map-road-note" id="map-road-note" hidden>デマンド交通の線は道順の目安です。実際に走る道とは違うことがあります。</div>
     </div>
     <div id="check-panel" class="check-panel"></div>
   </div>
@@ -377,10 +379,21 @@ function renderGoogleMap(): void {
     )
   }
   const j = journeys?.[selectedJourney] ?? stationResult?.journey
+  // デマンド交通の線を道路に沿わせて描いたか（地図のそばの注意書きを出すかどうか）
+  let roadDrawn = false
   if (j) {
     for (const leg of j.legs) {
       const st = legStyle(leg)
-      const path = legPts(leg).map(([lat, lng]) => ({ lat, lng }))
+      let path = legPts(leg).map(([lat, lng]) => ({ lat, lng }))
+      // デマンド交通と徒歩（100m 以上）は、まず直線で描き、道順の形が届いたら道路に沿った線に差し替える
+      const mode = roadModeOf(leg)
+      if (mode) {
+        const road = roadPathFor(path[0], path[path.length - 1], mode)
+        if (road) {
+          path = road
+          if (mode === 'DRIVING') roadDrawn = true
+        }
+      }
       if (leg.kind === 'rail') {
         // 範囲の外の区間（時刻は調べていない）は点線
         gLines.push(
@@ -443,6 +456,45 @@ function renderGoogleMap(): void {
     }
   }
   document.getElementById('map-legend')?.toggleAttribute('hidden', !j)
+  document.getElementById('map-road-note')?.toggleAttribute('hidden', !roadDrawn)
+}
+
+/** これより短い徒歩は、道順を問い合わせず直線のまま */
+const ROAD_MIN_WALK_M = 100
+
+/** 道路に沿わせる区間か。デマンド交通＝車の道順、100m 以上の徒歩＝歩く道順。路線バス・鉄道などは対象外（null） */
+function roadModeOf(leg: Leg): RoadMode | null {
+  if (leg.kind === 'flex' || leg.kind === 'flexOpen') return 'DRIVING'
+  if (leg.kind === 'walk' && leg.m >= ROAD_MIN_WALK_M) return 'WALKING'
+  return null
+}
+
+/** 道順の形を待っている問い合わせ（届いたときの描き直しを、問い合わせ1つにつき1回だけ仕掛けるため） */
+const roadWatched = new WeakSet<Promise<RoadPt[] | null>>()
+
+/**
+ * Google マップ用：2点のあいだの道路に沿った線。分かっていればそれを返す。
+ * まだなら問い合わせて null を返し（呼び出し側は直線で描く）、届いたら地図を描き直して差し替える。
+ * 待っている間に別の検索・別の経路に変わっていたら、届いた結果では描き直さない（古い結果は捨てる）。
+ * 失敗・道が見つからないときは null のまま（直線）。経路の探し方・時刻・所要時間には使わない。
+ */
+function roadPathFor(a: RoadPt, b: RoadPt, mode: RoadMode): RoadPt[] | null {
+  const known = roadPathKnown(a, b, mode)
+  if (known !== undefined) return known
+  const p = fetchRoadPath(a, b, mode)
+  if (!roadWatched.has(p)) {
+    roadWatched.add(p)
+    void p.then((road) => {
+      if (!road || !gmap) return
+      const cur = journeys?.[selectedJourney] ?? stationResult?.journey
+      const still = cur?.legs.some((l) => {
+        if (roadModeOf(l) !== mode || l.kind === 'bus') return false
+        return l.from.lat === a.lat && l.from.lon === a.lng && l.to.lat === b.lat && l.to.lon === b.lng
+      })
+      if (still) renderMap()
+    })
+  }
+  return null
 }
 
 /** 経路の乗る場所・降りる場所（番号つきの印）。徒歩区間の端は乗り物の端と重なるので乗り物側だけ */
@@ -776,16 +828,15 @@ async function runSearch(): Promise<void> {
   renderMap()
   const j = journeys[0] ?? stationResult?.journey
   if (j) fitPts(j.legs.flatMap(legPts))
-  // スマホでは地図が上に固定されているので、結果が地図のすぐ下に来るまで送る。
+  // 結果が欄の先頭に来るまで送る（スマホ＝地図のすぐ下、パソコン＝右の欄の先頭。幅に関係なく行う。
+  // パソコンの大きい画面でも、結果は欄の下のほうに出て、送らないと見えない）。
   // 見つかったときは結果の一覧（.jr-list）の先頭、見つからなかったときは乗りつぎ検索のカード（.jr-card）の先頭
   // （送らないと画面がいちばん上のままで、「見つかりませんでした」や電話の案内が下に隠れて気づけない）。
   // offsetTop はページ上端からの距離になるので、panel との位置の差で計算する
-  if (window.matchMedia('(max-width: 899px)').matches) {
-    const target = panel.querySelector<HTMLElement>(j ? '.jr-list' : '.jr-card')
-    if (target) {
-      const top = target.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop - 8
-      panel.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
-    }
+  const target = panel.querySelector<HTMLElement>(j ? '.jr-list' : '.jr-card')
+  if (target) {
+    const top = target.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop - 8
+    panel.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
   }
 }
 

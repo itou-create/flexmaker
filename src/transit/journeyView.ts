@@ -75,6 +75,15 @@ function windowsText(ws: { start: number; end: number }[]): string {
   return merged.map((w) => `${fmtTime(w.start)}〜${fmtTime(w.end)}`).join('、')
 }
 
+/**
+ * Google マップの乗換案内を開くリンク（鉄道などの区間用。時刻はこのアプリに取り込まず、Google マップの側で見てもらう）。
+ * 同じ名前の駅がほかにもあるので、駅も名前ではなく緯度,経度で渡す。
+ */
+export function transitUrl(from: { lat: number; lon: number }, to: { lat: number; lon: number }): string {
+  const q = (p: { lat: number; lon: number }): string => encodeURIComponent(`${p.lat.toFixed(6)},${p.lon.toFixed(6)}`)
+  return `https://www.google.com/maps/dir/?api=1&origin=${q(from)}&destination=${q(to)}&travelmode=transit`
+}
+
 function legHtml(leg: Leg): string {
   if (leg.kind === 'walk') {
     return `<li class="jr-leg jr-walk">
@@ -105,7 +114,11 @@ function legHtml(leg: Leg): string {
     const text = leg.stationEnd === 'to' ? `${esc(station)}まで：鉄道などで` : `${esc(station)}から先：鉄道などで`
     return `<li class="jr-leg jr-rail">
       <span class="jr-ico" aria-hidden="true">🚆</span>
-      <div class="jr-body"><div class="jr-main">${text}</div><div class="jr-sub">（この区間の時刻は、このページでは調べていません）</div></div>
+      <div class="jr-body">
+        <div class="jr-main">${text}</div>
+        <div class="jr-sub">（この区間の時刻は、このページでは調べていません）</div>
+        <div class="jr-maplink"><a href="${esc(transitUrl(leg.from, leg.to))}" target="_blank" rel="noopener">この区間を Google マップで調べる</a></div>
+      </div>
     </li>`
   }
   if (leg.kind === 'flexOpen') {

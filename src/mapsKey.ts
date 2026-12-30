@@ -5,7 +5,8 @@
 // 使うものなので、これで Google 地図が出せる。キーが無い端末では地理院タイルで表示する。
 //
 // キー側の設定（Google Cloud Console）：
-//   - 有効化する API：Maps Static API（チラシ・サイネージ）、Maps JavaScript API（住民ページ）
+//   - 有効化する API：Maps Static API（チラシ・サイネージ）、Maps JavaScript API（住民ページ）、
+//     Routes API（住民ページで、デマンド交通と徒歩の線を道路に沿わせる。src/roadPath.ts。無くても直線で表示される）
 //   - アプリケーションの制限：HTTP リファラー（公開サイトと localhost）
 //   - 割り当て（クォータ）の上限設定（使いすぎ防止）
 
