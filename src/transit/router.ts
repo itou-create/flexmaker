@@ -122,6 +122,25 @@ function applyBooking(pickup: number, b: ViewBooking | undefined, date: Date, no
   return pickup
 }
 
+/**
+ * 時間帯 w のデマンド交通に、depSec 以降でいちばん早く乗れる時刻と、着く時刻。乗れなければ null。
+ * 時間帯・予約の締切（applyBooking）・所要（rideSec。迎えの時間 FLEX_BOARD_SEC を含む）の当てはめは、ここ1か所
+ * （viaStation の flexLeg と、駅に着く時刻からの計算 rideFromStation で共用する）
+ */
+function flexRideInWindow(
+  w: TWindow,
+  rule: ViewBooking | undefined,
+  depSec: number,
+  rideSec: number,
+  date: Date,
+  now: Date,
+): { pickup: number; arr: number } | null {
+  const pickup = applyBooking(Math.max(depSec, w.start), rule, date, now)
+  if (pickup === null || pickup > w.end) return null
+  const arr = pickup + rideSec
+  return arr > w.end ? null : { pickup, arr }
+}
+
 /** その日に走る、pattern の idx 番目を time 以降に出る最初の便 */
 function earliestTrip(tt: Timetable, p: TPattern, idx: number, time: number, ymd: string, dow: number): TTrip | null {
   const cals = tt.calendars[p.feed]
@@ -460,13 +479,11 @@ export function viaStation(tt: Timetable, origin: Pt, dest: Pt, stations: Statio
   /** 運行日・時間帯・予約の締切を当てはめた from→to のデマンド区間（乗れなければ null） */
   const flexLeg = (f: TFlex, from: Pt, to: Pt, fromZone: boolean, toZone: boolean): Leg | null => {
     if (!calendarRuns(f.calendar, ymd, dow)) return null
+    const rideSec = FLEX_BOARD_SEC + flexRideSec(distanceM(from.lat, from.lon, to.lat, to.lon))
     for (const w of f.windows) {
       const rule = w.booking ?? f.booking
-      const pickup = applyBooking(Math.max(opts.depSec, w.start), rule, opts.date, now)
-      if (pickup === null || pickup > w.end) continue
-      const arr = pickup + FLEX_BOARD_SEC + flexRideSec(distanceM(from.lat, from.lon, to.lat, to.lon))
-      if (arr > w.end) continue
-      return { kind: 'flex', flex: f, from, to, dep: pickup, arr, fromZone, toZone, booking: rule }
+      const r = flexRideInWindow(w, rule, opts.depSec, rideSec, opts.date, now)
+      if (r) return { kind: 'flex', flex: f, from, to, dep: r.pickup, arr: r.arr, fromZone, toZone, booking: rule }
     }
     return null
   }
@@ -508,6 +525,46 @@ export function viaStation(tt: Timetable, origin: Pt, dest: Pt, stations: Statio
     }
   }
   return null
+}
+
+/** 駅に着く時刻から先を計算した結果（rideFromStation） */
+export type StationOnward =
+  | { ok: true; leg: Extract<Leg, { kind: 'flex' }> }
+  | {
+      ok: false
+      /** outside：乗れる時間帯の外。tooLate：その時間帯の終わりまでに行き先に着けない。booking：予約の締切を過ぎている */
+      reason: 'outside' | 'tooLate' | 'booking'
+      /** tooLate のとき、その時間帯の終わり（秒） */
+      end?: number
+      /** booking のとき、その時間帯の予約の決まり */
+      booking?: ViewBooking
+    }
+
+/**
+ * 駅に着く時刻（arriveSec。0時からの秒）から、その先のデマンド交通の乗る時刻・着く時刻を出す
+ * （「◯◯駅まで来れば、行けます」の向き。open は viaStation が返した時刻なしの区間）。
+ * 駅に着く時刻を受け取って先を計算するのは、この関数1つにまとめてある。いまは利用者が画面に入れた時刻を渡しているが、
+ * 鉄道の時刻表のデータが手に入れば、手入力の代わりにその時刻を渡せば同じ計算になる。
+ * 計算は viaStation の flexLeg と同じ（運行日・時間帯・予約の締切・迎えの時間＝flexRideInWindow）。
+ * 駅に着いた時刻より前に乗ることはなく、その時刻に乗れないとき（時間帯の外・予約の締切を過ぎている）は、
+ * 別の時刻や別の日にずらさずに、乗れない理由を返す。
+ */
+export function rideFromStation(open: Extract<Leg, { kind: 'flexOpen' }>, arriveSec: number, date: Date, now: Date = new Date()): StationOnward {
+  const f = open.flex
+  let fail: StationOnward = { ok: false, reason: 'outside' }
+  if (!calendarRuns(f.calendar, ymdOf(date), dowOf(date))) return fail
+  for (const w of f.windows) {
+    if (arriveSec < w.start || arriveSec > w.end) continue
+    const rule = w.booking ?? f.booking
+    const r = flexRideInWindow(w, rule, arriveSec, open.rideSec, date, now)
+    // 予約の都合で乗る時刻が後ろにずれるとき（きょうで、いまから予約しても間に合わない）は、ずらさずに「乗れない」とする
+    if (r && r.pickup === arriveSec) {
+      return { ok: true, leg: { kind: 'flex', flex: f, from: open.from, to: open.to, dep: r.pickup, arr: r.arr, fromZone: false, toZone: true, booking: rule } }
+    }
+    const bookable = applyBooking(arriveSec, rule, date, now)
+    fail = bookable === null || bookable > arriveSec ? { ok: false, reason: 'booking', booking: rule } : { ok: false, reason: 'tooLate', end: w.end }
+  }
+  return fail
 }
 
 export interface StationResult {

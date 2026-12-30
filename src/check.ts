@@ -31,7 +31,7 @@ import {
   type Timetable,
   type TStop,
 } from './transit/timetable.ts'
-import { searchNextDays, viaStationNextDays, type Journey, type Leg, type Pt, type Station, type StationResult } from './transit/router.ts'
+import { rideFromStation, searchNextDays, viaStationNextDays, type Journey, type Leg, type Pt, type Station, type StationResult } from './transit/router.ts'
 import { journeysHtml, noResultHtml, stationJourneyHtml } from './transit/journeyView.ts'
 import {
   ODPT_TOP_URL,
@@ -151,6 +151,12 @@ let noResultHint = ''
 /** 通常の検索で見つからなかったとき、範囲の中の駅から先（または駅まで）の途中までの案内 */
 let stationResult: StationResult | null = null
 /**
+ * 「◯◯駅まで来れば、行けます」の案内に利用者が入れた、駅に着く時刻（"08:26"。空なら未入力）。
+ * 利用者が Google マップなどで自分で調べた時刻で、このページでは調べない・取り込まない。
+ * 出発地か行き先を変えたら空に戻す。端末にも保存しない
+ */
+let stationArrive = ''
+/**
  * 駅の位置（同梱 public/data/stations.json。scripts/build-stations.mjs が国土数値情報の鉄道データから作る）。
  * 通常の検索で見つからなかったときにだけ読む
  */
@@ -236,6 +242,7 @@ let gLines: any[] = []
 
 /** 地図のタップ（両エンジン共通の処理） */
 function handleTap(lat: number, lon: number): void {
+  stationArrive = ''
   if (pickMode === 'dest') {
     dest = { lat, lon, name: '地図で選んだ場所' }
     pickMode = 'origin'
@@ -1015,7 +1022,16 @@ function searchCard(): string {
       const askedText = sr.journey.dir === 'in' ? dateLabel(asked) : `${dateLabel(asked)} ${when.time}`
       const dateText = sr.shifted ? `${askedText} には行き方がありません。${dateLabel(sr.date)} の行き方です。` : `${dateLabel(asked)} の行き方です。`
       // 途中までの案内を出すときは、見つからない理由（乗り場まで遠い、など）は出さない（話が食い違うため）
-      result = `<div class="jr-list">${stationJourneyHtml(sr.journey, dateText)}</div>
+      // 駅に着く時刻が入っていれば、駅から先のデマンド交通の時刻を出す（計算は router.ts の rideFromStation）
+      const open = sr.journey.dir === 'in' ? sr.journey.legs.find((l) => l.kind === 'flexOpen') : undefined
+      const arriveSec = stationArrive ? parseHm(stationArrive) * 60 : undefined
+      const arrive =
+        open && open.kind === 'flexOpen'
+          ? { value: stationArrive, sec: arriveSec, onward: arriveSec === undefined ? undefined : rideFromStation(open, arriveSec, sr.date) }
+          : undefined
+      // Google マップのリンクには日にちを渡せないので、案内の日が今日でないときは文で伝える
+      const mapDate = ymdDash(sr.date) === ymdDash(new Date()) ? undefined : dateLabel(sr.date)
+      result = `<div class="jr-list">${stationJourneyHtml(sr.journey, { dateText, arrive, mapDate })}</div>
         ${pastNote}
         <p class="check-small">範囲の外の区間の時刻は、鉄道会社などの案内でご確認ください。デマンド交通の所要時間は目安です（迎えの時間を約5分、走る速さを約25km/hとして見積もり）。</p>`
     } else if (journeys && journeys.length > 0) {
@@ -1190,6 +1206,7 @@ function onSearchAction(btn: HTMLElement): void {
       break
     case 'quick-dest':
       dest = { lat: Number(btn.dataset.lat), lon: Number(btn.dataset.lon), name: btn.dataset.name ?? '行き先' }
+      stationArrive = ''
       pickMode = 'origin'
       void runSearch()
       renderMap()
@@ -1198,6 +1215,7 @@ function onSearchAction(btn: HTMLElement): void {
       dest = null
       journeys = null
       stationResult = null
+      stationArrive = ''
       renderPanel()
       renderMap()
       break
@@ -1304,11 +1322,32 @@ async function main(): Promise<void> {
         when.time = el.value || nowRounded.time
         void runSearch()
         break
+      case 'station-arrive': {
+        // 駅に着く時刻（利用者が入れたもの）。調べ直しはせず、駅から先の行だけ描き直す。画面の位置は動かさない
+        stationArrive = el.value
+        const top = panel.scrollTop
+        renderPanel()
+        // 描き直しても画面の位置は変えない。駅から先の行が欄の下にはみ出すときだけ、入力欄の見出しが欄の上に
+        // 隠れない範囲で、はみ出した分を送る（スマホは欄が低く、入れた直後に「着く時刻」が下に隠れるため）
+        let next = top
+        const row = panel.querySelector<HTMLElement>('.jr-station .jr-flex')
+        const label = panel.querySelector<HTMLElement>('.jr-arrive')
+        if (row && label) {
+          panel.scrollTo({ top, behavior: 'instant' })
+          const pr = panel.getBoundingClientRect()
+          const over = row.getBoundingClientRect().bottom - pr.bottom + 8
+          const room = label.getBoundingClientRect().top - pr.top - 8
+          if (over > 0) next = top + Math.max(0, Math.min(over, room))
+        }
+        panel.scrollTo({ top: next, behavior: 'instant' })
+        break
+      }
       case 'dest-stop': {
         const m = /^f:([-\d.]+),([-\d.]+)$/.exec(el.value)
         if (!m) return
         const opt = (el as HTMLSelectElement).selectedOptions[0]
         dest = { lat: Number(m[1]), lon: Number(m[2]), name: opt?.dataset.name ?? '選んだ場所' }
+        stationArrive = ''
         pickMode = 'origin'
         void runSearch()
         renderMap()

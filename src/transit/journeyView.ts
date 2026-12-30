@@ -2,7 +2,7 @@
 // GTFS の項目名は出さない。高齢の方が読める大きさ・言い回しで。
 
 import type { ViewBooking } from '../gtfs/flexReader.ts'
-import type { Journey, Leg, StationJourney } from './router.ts'
+import type { Journey, Leg, StationJourney, StationOnward } from './router.ts'
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -84,7 +84,51 @@ export function transitUrl(from: { lat: number; lon: number }, to: { lat: number
   return `https://www.google.com/maps/dir/?api=1&origin=${q(from)}&destination=${q(to)}&travelmode=transit`
 }
 
-function legHtml(leg: Leg): string {
+/** 「◯◯駅まで来れば、行けます」の案内に置く、駅に着く時刻の入力欄の中身 */
+export interface StationArriveView {
+  /** 入力欄に入っている時刻（"08:26"。空なら未入力） */
+  value: string
+  /** 入れた時刻（0時からの秒） */
+  sec?: number
+  /** 入れた時刻から先を計算した結果（router.ts の rideFromStation。未入力なら無し） */
+  onward?: StationOnward
+}
+
+/** 途中までの案内（stationJourneyHtml）に添えるもの */
+export interface StationViewOpts {
+  /** 見出しの下の「◯月◯日 の行き方です。」 */
+  dateText?: string
+  /** 駅に着く時刻の入力欄の中身（「駅まで来れば」の向きで、駅から先がデマンド交通のときに使う） */
+  arrive?: StationArriveView
+  /** 選んだ日が今日でないとき、その日（「1月4日（月）」）。Google マップのリンクには日にちを渡せないので、文で伝える */
+  mapDate?: string
+}
+
+/** 鉄道などの区間の時刻を出せない理由（鉄道の行に書く） */
+const RAIL_NO_TIME = 'この区間の時刻表は、このページで使える形で公開されていないため、時刻を出せません。'
+
+/** 入れた時刻では乗れないときの理由（文）。その日に乗れる時間は、続けて「この日に乗れる時間：…」の行で出す */
+function onwardFailText(sec: number, o: Extract<StationOnward, { ok: false }>): string {
+  const t = fmtTime(sec)
+  if (o.reason === 'outside') return `${t} は、乗れる時間の外です。`
+  if (o.reason === 'tooLate') return `${t} に乗ると、${fmtTime(o.end ?? sec)} までに行き先に着けません。`
+  const b = o.booking
+  if (b && b.type === 2) {
+    const day = (b.lastDay ?? 1) === 1 ? '前の日' : `${b.lastDay}日前`
+    return `${t} に乗るには、${b.lastTime ? `${day}の ${b.lastTime} までに` : `${day}までに`}予約が必要です。予約の締切を過ぎています。`
+  }
+  if (b && b.durationMin && b.durationMin > 0) return `${t} に乗るには、${fmtTime(sec - b.durationMin * 60)} ごろまでに予約が必要です。予約の締切を過ぎています。`
+  return `${t} に乗るための、予約の締切を過ぎています。`
+}
+
+/** legHtml に渡す、途中までの案内の事情（通常の経路では渡さない） */
+interface StationCtx {
+  /** 駅に着く時刻の入力欄を置くとき、その中身 */
+  arrive?: StationArriveView
+  mapDate?: string
+}
+
+function legHtml(leg: Leg, st?: StationCtx): string {
   if (leg.kind === 'walk') {
     return `<li class="jr-leg jr-walk">
       <span class="jr-ico" aria-hidden="true">🚶</span>
@@ -112,17 +156,36 @@ function legHtml(leg: Leg): string {
     // 範囲の外の区間。時刻表に無いので時刻は書かない
     const station = (leg.stationEnd === 'to' ? leg.to.name : leg.from.name) ?? '駅'
     const text = leg.stationEnd === 'to' ? `${esc(station)}まで：鉄道などで` : `${esc(station)}から先：鉄道などで`
+    // 駅に着く時刻を入れてもらうとき（「駅まで来れば」の向きで、駅から先がデマンド交通）だけ、入力欄を置く。
+    // 時刻はこのページでは調べない・取り込まない。利用者が Google マップで調べた時刻を、自分で入れる
+    const arrive = st?.arrive
+    const reason = arrive ? `${RAIL_NO_TIME}Google マップで調べて、${esc(station)}に着く時刻を下に入れてください。` : `${RAIL_NO_TIME}Google マップで調べてください。`
+    const mapDate = st?.mapDate ? `<div class="jr-sub jr-mapdate">Google マップでは、日にちを${esc(st.mapDate)}に変えて調べてください。</div>` : ''
+    const input = arrive
+      ? `<label class="jr-arrive">${esc(station)}に着く時刻
+          <input type="time" data-act="station-arrive" value="${esc(arrive.value)}">
+        </label>`
+      : ''
     return `<li class="jr-leg jr-rail">
       <span class="jr-ico" aria-hidden="true">🚆</span>
       <div class="jr-body">
         <div class="jr-main">${text}</div>
-        <div class="jr-sub">（この区間の時刻は、このページでは調べていません）</div>
+        <div class="jr-sub">${reason}</div>
         <div class="jr-maplink"><a href="${esc(transitUrl(leg.from, leg.to))}" target="_blank" rel="noopener">この区間を Google マップで調べる</a></div>
+        ${mapDate}
+        ${input}
       </div>
     </li>`
   }
   if (leg.kind === 'flexOpen') {
-    // 駅から先のデマンド交通。駅に着く時刻が分からないので、乗る時刻・着く時刻・「◯時ごろまでに予約」は書かない
+    // 駅に着く時刻が入っていて、その時刻に乗れるなら、乗る時刻・着く時刻・「◯時ごろまでに予約」の行に差し替える
+    const onward = st?.arrive?.onward
+    if (onward?.ok) return legHtml(onward.leg)
+    // 入っていないか、その時刻では乗れない：乗る時刻・着く時刻は書かない。乗れないときは理由を先頭に書く
+    const cannot =
+      onward && st?.arrive?.sec !== undefined
+        ? `<div class="jr-main jr-cannot">${esc(onwardFailText(st.arrive.sec, onward))}</div>`
+        : ''
     const f = leg.flex
     const station = leg.from.name ?? '駅'
     const tel = f.phone ? `<a class="jr-tel" href="tel:${esc(f.phone.replace(/[^\d+-]/g, ''))}">📞 ${esc(f.phone)}</a>` : ''
@@ -137,8 +200,14 @@ function legHtml(leg: Leg): string {
     <span class="jr-ico" aria-hidden="true">🚕</span>
     <div class="jr-body">
       <div class="jr-route"><span class="jr-chip jr-chip-flex">${esc(f.areaName || f.serviceName)}</span> 予約制</div>
-      <div class="jr-main">${esc(station)}から <b>約${fmtDuration(leg.rideSec)}</b><span class="jr-sub">（迎えの時間を含む目安）</span></div>
+      ${
+        cannot
+          ? `${cannot}
       <div class="jr-main">この日に乗れる時間：<b>${windowsText(leg.windows)}</b></div>
+      <div class="jr-main">${esc(station)}から <b>約${fmtDuration(leg.rideSec)}</b><span class="jr-sub">（迎えの時間を含む目安）</span></div>`
+          : `<div class="jr-main">${esc(station)}から <b>約${fmtDuration(leg.rideSec)}</b><span class="jr-sub">（迎えの時間を含む目安）</span></div>
+      <div class="jr-main">この日に乗れる時間：<b>${windowsText(leg.windows)}</b></div>`
+      }
       <div class="jr-note">${lead}${esc(bookingRuleText(base))} ${tel}</div>
       ${extra}
     </div>
@@ -200,16 +269,22 @@ export function noResultHtml(info: {
  * 時刻の分からない区間（鉄道など）があるので、全体の所要時間と到着時刻は出さない。
  * 通常の検索で見つかった経路と見分けがつくよう、見出しの上に「途中までの案内」と書く。
  */
-export function stationJourneyHtml(sj: StationJourney, dateText?: string): string {
+export function stationJourneyHtml(sj: StationJourney, opts: StationViewOpts = {}): string {
   const name = `${sj.station.name}駅`
   const title = sj.dir === 'in' ? `${esc(name)}まで来れば、行けます` : `${esc(name)}までは、行けます`
+  // 駅に着く時刻の入力欄と、日にちの案内は「駅まで来れば」の向きだけ（逆向きは、時刻を出せない理由の文だけ）。
+  // 入力欄は、駅から先がデマンド交通のときだけ置く（駅から歩くだけなら、時刻を入れても変わるものが無い）
+  const st: StationCtx =
+    sj.dir === 'in'
+      ? { arrive: sj.legs.some((l) => l.kind === 'flexOpen') ? (opts.arrive ?? { value: '' }) : undefined, mapDate: opts.mapDate }
+      : {}
   return `<article class="jr jr-station">
     <div class="jr-station-head">
       <span class="jr-station-kicker">途中までの案内</span>
       <div class="jr-times">${title}</div>
-      ${dateText ? `<div class="jr-meta">${esc(dateText)}</div>` : ''}
+      ${opts.dateText ? `<div class="jr-meta">${esc(opts.dateText)}</div>` : ''}
     </div>
-    <ol class="jr-legs">${sj.legs.map(legHtml).join('')}</ol>
+    <ol class="jr-legs">${sj.legs.map((l) => legHtml(l, st)).join('')}</ol>
   </article>`
 }
 
@@ -227,7 +302,7 @@ export function journeysHtml(journeys: Journey[], stopName: (idx: number) => str
           <div class="jr-times"><b>${fmtTime(j.dep)}</b> 出発 → <b>${fmtTime(j.arr)}</b> 着</div>
           <div class="jr-meta">所要 約${fmtDuration(j.arr - j.dep)}・乗りかえ ${transfers}回 <span class="jr-kinds">${kinds.join(' → ')}</span></div>
         </button>
-        <ol class="jr-legs" ${i === 0 ? '' : 'hidden'}>${j.legs.map(legHtml).join('')}</ol>
+        <ol class="jr-legs" ${i === 0 ? '' : 'hidden'}>${j.legs.map((l) => legHtml(l)).join('')}</ol>
       </article>`
     })
     .join('')
