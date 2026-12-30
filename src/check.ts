@@ -32,6 +32,7 @@ import {
   type TStop,
 } from './transit/timetable.ts'
 import { rideFromStation, searchNextDays, viaStationNextDays, type Journey, type Leg, type Pt, type Station, type StationResult } from './transit/router.ts'
+import { buildRailNet, railLegShape, type RailNet } from './transit/railPath.ts'
 import { journeysHtml, noResultHtml, stationJourneyHtml } from './transit/journeyView.ts'
 import {
   ODPT_TOP_URL,
@@ -170,7 +171,23 @@ function loadStations(): Promise<Station[]> {
   }
   return stationsCache
 }
-/** 駅データの出典（stations.json の source と同じ内容。出典欄は駅データを読む前から出すのでここにも持つ） */
+/**
+ * 線路の形（同梱 public/data/rail-lines.json。scripts/build-rail-lines.mjs が国土数値情報の鉄道データから作る）。
+ * 「途中までの案内」を出すときにだけ読む。読めなかったら null（鉄道などの区間は、いままでどおり直線で描く）
+ */
+let railNetCache: Promise<RailNet | null> | null = null
+function loadRailNet(): Promise<RailNet | null> {
+  if (!railNetCache) {
+    railNetCache = fetch('./data/rail-lines.json')
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((j: { lines?: string[]; links?: string[] }) => buildRailNet(j.lines ?? [], j.links ?? []))
+      .catch(() => null)
+  }
+  return railNetCache
+}
+/** 鉄道などの区間（kind:'rail'）を、線路の形に沿って描くときの線。無ければ直線（legPts） */
+const railShapes = new WeakMap<Leg, [number, number][]>()
+/** 駅と線路のデータの出典（stations.json・rail-lines.json の source と同じ内容。出典欄はデータを読む前から出すのでここにも持つ） */
 const STATIONS_SOURCE = {
   name: '国土数値情報（鉄道データ）2025年度版',
   provider: '国土交通省',
@@ -555,9 +572,12 @@ function readableRouteColor(hex: string | undefined): string {
   return `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`
 }
 
-/** 区間を地図に描くための [緯度, 経度] の列。バスは shapes があれば道路に沿う */
+/** 区間を地図に描くための [緯度, 経度] の列。バスは shapes があれば道路に沿う。鉄道などは線路の形があれば線路に沿う */
 function legPts(leg: Leg): [number, number][] {
   if (leg.kind === 'bus') return legPath(tt!, leg.pattern, leg.trip, leg.fromIdx, leg.toIdx)
+  // 鉄道などは、線路の形があればそれに沿う（Google マップでも地理院地図でも同じ線。Google の経路の取得は使わない）
+  const rail = leg.kind === 'rail' ? railShapes.get(leg) : undefined
+  if (rail) return rail
   return [
     [leg.from.lat, leg.from.lon],
     [leg.to.lat, leg.to.lon],
@@ -828,6 +848,14 @@ async function runSearch(): Promise<void> {
   if (journeys.length === 0) {
     const stations = await loadStations()
     stationResult = viaStationNextDays(t, { ...picked, name: '乗りたい場所' }, dest, stations, { date, depSec: h * 3600 + mi * 60, accessM: ACCESS_M })
+    // 鉄道などの区間の線を、線路の形に沿わせる（出発地にいちばん近い駅から、範囲の中の駅まで）。
+    // 線路の形は、途中までの案内を出すときにだけ読む。読めない・つながらない・150km を超えるときは直線のまま
+    const rail = stationResult?.journey.legs.find((l) => l.kind === 'rail')
+    if (rail && rail.kind === 'rail') {
+      const net = await loadRailNet()
+      const shape = net ? railLegShape(net, stations, rail) : null
+      if (shape) railShapes.set(rail, shape)
+    }
   }
   selectedJourney = 0
   searching = false
@@ -1031,7 +1059,10 @@ function searchCard(): string {
           : undefined
       // Google マップのリンクには日にちを渡せないので、案内の日が今日でないときは文で伝える
       const mapDate = ymdDash(sr.date) === ymdDash(new Date()) ? undefined : dateLabel(sr.date)
-      result = `<div class="jr-list">${stationJourneyHtml(sr.journey, { dateText, arrive, mapDate })}</div>
+      // 鉄道などの線を線路の形に沿って描いたときは、鉄道の行に「線は線路の目安です」と書く
+      const railLeg = sr.journey.legs.find((l) => l.kind === 'rail')
+      const railShape = !!railLeg && railShapes.has(railLeg)
+      result = `<div class="jr-list">${stationJourneyHtml(sr.journey, { dateText, arrive, mapDate, railShape })}</div>
         ${pastNote}
         <p class="check-small">範囲の外の区間の時刻は、鉄道会社などの案内でご確認ください。デマンド交通の所要時間は目安です（迎えの時間を約5分、走る速さを約25km/hとして見積もり）。</p>`
     } else if (journeys && journeys.length > 0) {
@@ -1082,10 +1113,10 @@ function fixedSourcesHtml(): string {
     .join('、')}／ ${sites.join('・')}から取得。時刻は変わることがあります。</p>${odptNote}`
 }
 
-/** 駅の位置の出典（国土数値情報の利用規約：出典と、加工したことを記載する） */
+/** 駅の位置と線路の形の出典（国土数値情報の利用規約：出典と、加工したことを記載する） */
 function stationSourceHtml(): string {
   const s = STATIONS_SOURCE
-  return `<p>駅の位置：「${esc(s.name)}」（<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.provider)} 国土数値情報ダウンロードサイト</a>、<a href="${esc(s.licenseUrl)}" target="_blank" rel="noopener">${esc(s.license)}</a>）を加工して作成（駅名と位置だけを抜き出したもの）。</p>`
+  return `<p>駅の位置と線路の形：「${esc(s.name)}」（<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.provider)} 国土数値情報ダウンロードサイト</a>、<a href="${esc(s.licenseUrl)}" target="_blank" rel="noopener">${esc(s.license)}</a>）を加工して作成（駅名と位置、新幹線を除く線路の形を粗くしたものだけを抜き出したもの）。</p>`
 }
 
 function renderPanel(): void {

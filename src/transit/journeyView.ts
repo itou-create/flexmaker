@@ -102,6 +102,8 @@ export interface StationViewOpts {
   arrive?: StationArriveView
   /** 選んだ日が今日でないとき、その日（「1月4日（月）」）。Google マップのリンクには日にちを渡せないので、文で伝える */
   mapDate?: string
+  /** 地図の鉄道などの線を、線路の形に沿って描いたか（描いたときだけ「線は線路の目安です」と書く） */
+  railShape?: boolean
 }
 
 /** 鉄道などの区間の時刻を出せない理由（鉄道の行に書く） */
@@ -126,6 +128,7 @@ interface StationCtx {
   /** 駅に着く時刻の入力欄を置くとき、その中身 */
   arrive?: StationArriveView
   mapDate?: string
+  railShape?: boolean
 }
 
 function legHtml(leg: Leg, st?: StationCtx): string {
@@ -170,6 +173,7 @@ function legHtml(leg: Leg, st?: StationCtx): string {
       <span class="jr-ico" aria-hidden="true">🚆</span>
       <div class="jr-body">
         <div class="jr-main">${text}</div>
+        ${st?.railShape ? `<div class="jr-sub">線は線路の目安です。実際に乗る路線とは違うことがあります。</div>` : ''}
         <div class="jr-sub">${reason}</div>
         <div class="jr-maplink"><a href="${esc(transitUrl(leg.from, leg.to))}" target="_blank" rel="noopener">この区間を Google マップで調べる</a></div>
         ${mapDate}
@@ -276,8 +280,8 @@ export function stationJourneyHtml(sj: StationJourney, opts: StationViewOpts = {
   // 入力欄は、駅から先がデマンド交通のときだけ置く（駅から歩くだけなら、時刻を入れても変わるものが無い）
   const st: StationCtx =
     sj.dir === 'in'
-      ? { arrive: sj.legs.some((l) => l.kind === 'flexOpen') ? (opts.arrive ?? { value: '' }) : undefined, mapDate: opts.mapDate }
-      : {}
+      ? { arrive: sj.legs.some((l) => l.kind === 'flexOpen') ? (opts.arrive ?? { value: '' }) : undefined, mapDate: opts.mapDate, railShape: opts.railShape }
+      : { railShape: opts.railShape }
   return `<article class="jr jr-station">
     <div class="jr-station-head">
       <span class="jr-station-kicker">途中までの案内</span>
