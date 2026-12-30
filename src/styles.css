@@ -792,6 +792,10 @@ body.intro-open { overflow: hidden; }
   color: #5e5e5e;
   white-space: nowrap;
 }
+/* Google の候補を選んだあと、地図を押すのを待っているあいだ、入力欄の下に小さく出す。候補の一覧が開いているあいだは出さない */
+.place-wait { grid-column: 2 / -1; margin: 3px 0 0; font-size: 13px; line-height: 1.4; color: var(--ink-2); }
+.place-wait[hidden],
+.place-list:not([hidden]) + .place-wait { display: none; }
 .place-credit { margin: 0; font-size: 12px; color: var(--ink-2); }
 .place-credit[hidden] { display: none; }
 /* スマホ：欄に入っているあいだは、画面のいちばん上に重ねる（キーボードが出ても、入力欄と候補が隠れないように） */

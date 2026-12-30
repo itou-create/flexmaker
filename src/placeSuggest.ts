@@ -1,5 +1,13 @@
-// 住民ページの検索バー：Google の場所の候補（名前・住所・ひらがなから）と、選んだ候補の位置を取る
+// 住民ページの検索バー：Google の場所の候補（名前・住所・ひらがなから）を取り、選んだ候補の場所まで Google の地図を寄せる
 // （Google マップで表示しているときだけ使う。地理院地図のときは呼ばない）。
+//
+// ■ Google から受け取った位置の使いみち（2026-12-30、伊藤さんの判断）
+//   Google Maps Platform の利用規約 3.2.3(c) は、してはいけない例として、Places の緯度経度を「点が区域の中にあるか」の判定に
+//   使うことを挙げている。そこで、Google の候補は「地図をその場所へ動かす」ことだけに使い、出発地・目的地は利用者が地図を押して決める。
+//   Google から受け取った位置（location、viewport）を数字として読めるのは、このファイルの中だけ（spotPositions。外に出していない）。
+//   このファイルの外に渡すのは、候補の名前と住所の文字（PlaceSuggestion）と、位置を持たない GoogleSpot だけで、位置を使うのは showSpotOnMap（Google の地図を寄せる・薄い目印を置く）だけ。
+//   区域の中かの判定、乗り場・駅・停留所までの距離、経路探し、Routes API への問い合わせ、保存には渡らない（渡せる形にしていない）。
+//   このファイルに、位置を返す関数や、位置を引数にして外の関数を呼ぶ処理を足さないこと。
 //
 // Maps JavaScript API の Places ライブラリ（AutocompleteSuggestion / Place）を使う。
 //   - 候補：fetchAutocompleteSuggestions に、打った文字・日本に限る指定・いま見ているエリアの中心（半径 30km を優先）を渡す
@@ -13,25 +21,41 @@
 // 型パッケージ（@types/google.maps）は増やさず any で扱う。
 
 import { gapi } from './gmaps.ts'
+import { placeView, type PlaceTarget } from './placeView.ts'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 /** Google の候補1件。name は1行目（候補の mainText）、address は2行目（secondaryText。無いこともある） */
 export interface PlaceSuggestion {
-  name: string
-  address: string
-  /** 位置を取るときに使う、Google の候補そのもの（PlacePrediction） */
-  prediction: any
+  readonly name: string
+  readonly address: string
 }
 
-/** 選んだ候補の位置。viewport は、その場所の周囲が入る範囲（無いこともある） */
-export interface PlaceLocation {
-  lat: number
-  lon: number
-  viewport?: { south: number; west: number; north: number; east: number }
+/** 候補に対応する、Google の候補そのもの（PlacePrediction）。場所を取るときに使う。このファイルの外には出さない */
+const predictions = new WeakMap<PlaceSuggestion, any>()
+
+declare const googleSpotBrand: unique symbol
+
+/**
+ * Google の候補から選んだ場所。**位置（緯度経度）は入っていない**（このファイルの中の spotPositions にだけ持つ）。
+ * できるのは、showSpotOnMap で Google の地図をその場所へ寄せ、薄い目印を置くことだけ。
+ */
+export interface GoogleSpot {
+  readonly [googleSpotBrand]: true
+  /** 候補の1行目（検索バーの欄に出す名前） */
+  readonly name: string
   /** 情報の提供元（Google が返したときだけ。画面に出す決まり） */
-  attributions: { provider: string; uri?: string }[]
+  readonly attributions: readonly { provider: string; uri?: string }[]
 }
+
+/** 地図の上に置いた、選んだ場所の薄い目印 */
+export interface SpotMark {
+  /** 目印を消す */
+  remove(): void
+}
+
+/** Google から受け取った位置。このファイルの外には出さない（上の「使いみち」を参照） */
+const spotPositions = new WeakMap<GoogleSpot, PlaceTarget>()
 
 /** 返事を待つ上限。これを過ぎたら失敗として扱う */
 const TIMEOUT_MS = 10000
@@ -110,7 +134,9 @@ export function fetchPlaceSuggestions(input: string, center: { lat: number; lng:
         if (!pr || typeof pr.toPlace !== 'function') continue
         const name = textOf(pr.mainText) || textOf(pr.text)
         if (!name) continue
-        out.push({ name, address: textOf(pr.secondaryText), prediction: pr })
+        const sug: PlaceSuggestion = { name, address: textOf(pr.secondaryText) }
+        predictions.set(sug, pr)
+        out.push(sug)
       }
       // 返事を待つ間にセッションが新しくなっていたら、覚えない（前のセッションの候補を、次のセッションで使わない）
       if (asked === token) known.set(input, out)
@@ -130,19 +156,22 @@ export function fetchPlaceSuggestions(input: string, center: { lat: number; lng:
 }
 
 /**
- * 選んだ候補の位置（と、周囲が入る範囲）を取る。1回だけ問い合わせる。失敗のときは null（以後、Google の候補は使わない）。
+ * 選んだ候補の場所を取る。位置（と、周囲が入る範囲）を1回だけ問い合わせ、このファイルの中にだけ持つ。
+ * 返すのは位置を持たない GoogleSpot。失敗のときは null（以後、Google の候補は使わない）。
  * 位置の問い合わせでセッションが終わるので、呼んだあとは renewPlaceSession() で新しくする。
  */
-export async function fetchPlaceLocation(s: PlaceSuggestion): Promise<PlaceLocation | null> {
+export async function fetchPlaceSpot(s: PlaceSuggestion): Promise<GoogleSpot | null> {
   try {
-    const place: any = s.prediction.toPlace()
+    const prediction = predictions.get(s)
+    if (!prediction) throw new Error('候補がありません')
+    const place: any = prediction.toPlace()
     await withTimeout(Promise.resolve(place.fetchFields({ fields: ['location', 'viewport'] })))
     const num = (v: any): number => (typeof v === 'function' ? Number(v()) : Number(v))
     const loc = place.location
     const lat = loc ? num(loc.lat) : NaN
     const lon = loc ? num(loc.lng) : NaN
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) throw new Error('位置がありません')
-    let viewport: PlaceLocation['viewport']
+    let viewport: PlaceTarget['viewport']
     const vp = place.viewport
     if (vp && typeof vp.getSouthWest === 'function' && typeof vp.getNorthEast === 'function') {
       const sw = vp.getSouthWest()
@@ -150,15 +179,45 @@ export async function fetchPlaceLocation(s: PlaceSuggestion): Promise<PlaceLocat
       const b = { south: num(sw?.lat), west: num(sw?.lng), north: num(ne?.lat), east: num(ne?.lng) }
       if (Object.values(b).every(Number.isFinite)) viewport = b
     }
-    const attributions: PlaceLocation['attributions'] = []
+    const attributions: { provider: string; uri?: string }[] = []
     for (const a of Array.from((place.attributions ?? []) as any[])) {
       if (a?.provider) attributions.push({ provider: String(a.provider), uri: a.providerURI ? String(a.providerURI) : undefined })
     }
-    return { lat, lon, viewport, attributions }
+    const spot = Object.freeze({ name: s.name, attributions: Object.freeze(attributions) }) as unknown as GoogleSpot
+    spotPositions.set(spot, { lat, lon, viewport })
+    return spot
   } catch (e) {
     fail('場所の位置を取れませんでした', e)
     return null
   }
+}
+
+/**
+ * Google の地図を、選んだ場所の周囲が分かる大きさまで寄せ、その場所に薄い目印を置く。
+ * Google から受け取った位置を使うのは、ここだけ（地図の中心・拡大と、目印の位置）。
+ * 目印はクリックを受け取らない（目印の上を押しても、地図を押したのと同じになる）。場所が決まったら remove() で消す。
+ * width・height は地図の大きさ、pad は印や凡例のために空けておく余白（px）。
+ */
+export function showSpotOnMap(
+  map: any,
+  spot: GoogleSpot,
+  frame: { width: number; height: number; pad: { top: number; right: number; bottom: number; left: number } },
+): SpotMark | null {
+  const pos = spotPositions.get(spot)
+  if (!pos || !map) return null
+  const v = placeView(pos, frame.width, frame.height, frame.pad)
+  map.setZoom(v.zoom)
+  map.setCenter({ lat: v.lat, lng: v.lon })
+  const g = gapi()
+  const marker = new g.maps.Marker({
+    map,
+    position: { lat: pos.lat, lng: pos.lon },
+    clickable: false,
+    opacity: 0.55,
+    zIndex: 5,
+    icon: { path: g.maps.SymbolPath.CIRCLE, scale: 11, fillColor: '#ffffff', fillOpacity: 0.7, strokeColor: '#4f5b66', strokeWeight: 3 },
+  })
+  return { remove: () => marker.setMap(null) }
 }
 
 /** セッションを新しくする（候補を選んだあとに呼ぶ）。覚えていた候補も捨てる */

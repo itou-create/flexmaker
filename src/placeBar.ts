@@ -5,9 +5,12 @@
 // - 候補は、手元のデータ（最大3件。通信しない）→ Google の候補（Google マップで表示しているときだけ）の順に、合わせて最大6件。
 //   手元のデータの候補と同じ名前の Google の候補は出さない
 //   Google への問い合わせは、打つのが 400ms 止まってから。同じ文字では問い合わせ直さず、古い返事は捨てる（placeSuggest.ts）
+// - 手元のデータの候補は、選んだらすぐその場所に決まる。Google の候補は、選んでも場所は決まらない：
+//   地図をその場所へ寄せるだけで、場所は利用者が地図を押して決める（Google から受け取った位置を、区域の判定や経路探しに使わないため。
+//   placeSuggest.ts の先頭を参照）。それまで、欄には候補の名前を入れたままにし、その下に「地図を押すと決まります」と出す
 // - 候補は、指やクリックで選ぶか、上下キーと Enter で選ぶ。Esc で閉じる。
 //   日本語の変換を確定する Enter では選ばない（isComposing を見る。Safari は確定の Enter が変換の後に来るので keyCode 229 も見る）
-// - 候補を選ばずに欄を離れたら、打ちかけの文字は捨てて、いま選ばれている場所の名前に戻す
+// - 候補を選ばずに欄を離れたら、打ちかけの文字は捨てて、いま選ばれている場所の名前（地図を押すのを待っているあいだは、候補の名前）に戻す
 //   （欄に出ている文字と、検索に使う場所が食い違わないように）
 // - 候補を選んだら、欄を離れる（続けて打った文字が、選んだ名前の後ろに付かないように）
 // - スマホ（指で操作する幅の狭い画面）では、欄に入っているあいだ、検索バーを画面のいちばん上に重ねて出す。
@@ -16,17 +19,15 @@
 //   自前の候補一覧では、同じ枠の中にロゴか「Google Maps」の文字を出す。文字は translate="no"・折り返さない・12〜16px・#5e5e5e）
 
 import { normalizeForSearch, type LocalPlace } from './localPlaces.ts'
-import { fetchPlaceLocation, fetchPlaceSuggestions, placeSuggestionsKnown, renewPlaceSession, type PlaceLocation, type PlaceSuggestion } from './placeSuggest.ts'
+import { fetchPlaceSpot, fetchPlaceSuggestions, placeSuggestionsKnown, renewPlaceSession, type GoogleSpot, type PlaceSuggestion } from './placeSuggest.ts'
 
 export type PlaceField = 'origin' | 'dest'
 
-/** 候補から選んだ場所 */
+/** 手元のデータの候補から選んだ場所（Google の候補は、位置を持たない GoogleSpot で渡す） */
 export interface PickedPlace {
   name: string
   lat: number
   lon: number
-  /** その場所の周囲が入る範囲（Google の候補にあるとき） */
-  viewport?: PlaceLocation['viewport']
 }
 
 export interface PlaceBarHooks {
@@ -36,18 +37,22 @@ export interface PlaceBarHooks {
   useGoogle(): boolean
   /** Google の候補を優先して探す中心（いま見ているエリアの中心） */
   center(): { lat: number; lng: number }
-  /** その欄にいま選ばれている場所の名前。選ばれていなければ '' */
+  /** その欄に出す名前：いま選ばれている場所の名前。地図を押すのを待っているあいだは、選んだ候補の名前。どちらも無ければ '' */
   label(field: PlaceField): string
-  /** 入力欄に入った（駅のデータを読み始める合図） */
-  onFocus(): void
-  /** 候補を選んだ */
+  /** Google の候補を選んだあと、地図を押すのを待っている欄。待っていなければ null */
+  waiting(): PlaceField | null
+  /** 入力欄に入った（駅のデータを読み始める合図。別の欄が地図を押すのを待っていたら、それをやめる合図） */
+  onFocus(field: PlaceField): void
+  /** 手元のデータの候補を選んだ（その場所にすぐ決まる） */
   onSelect(field: PlaceField, place: PickedPlace): void
-  /** 「消す」を押した（その欄に場所が選ばれていたとき） */
+  /** Google の候補を選んだ（場所は決まらない。地図をその場所へ寄せて、地図を押すのを待つ） */
+  onGoogleSpot(field: PlaceField, spot: GoogleSpot): void
+  /** 「消す」を押した（その欄に場所が選ばれていた、または地図を押すのを待っていたとき） */
   onClear(field: PlaceField): void
 }
 
 export interface PlaceBar {
-  /** 入力欄の文字を、いま選ばれている場所の名前に合わせる（地図を押して選んだとき、消したときなど） */
+  /** 入力欄の文字と「地図を押すと決まります」を、いまの状態に合わせる（地図を押して選んだとき、消したときなど） */
   sync(): void
   /** いま出している候補を作り直す（駅のデータを読み終えたとき） */
   refresh(): void
@@ -80,6 +85,8 @@ interface FieldState {
   input: HTMLInputElement
   clear: HTMLButtonElement
   list: HTMLElement
+  /** 「地図を押すと決まります」 */
+  wait: HTMLElement
   /** いま候補を出している（返事を待っている）文字。出していなければ '' */
   query: string
   cands: Cand[]
@@ -102,6 +109,7 @@ function fieldHtml(field: PlaceField, label: string): string {
       role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="place-list-${field}">
     <button type="button" class="place-clear" data-clear="${field}" aria-label="${label}を消す">消す</button>
     <div class="place-list" id="place-list-${field}" hidden></div>
+    <p class="place-wait" role="status" hidden>地図を押すと決まります</p>
   </div>`
 }
 
@@ -124,6 +132,7 @@ export function mountPlaceBar(slot: HTMLElement, scroller: HTMLElement, hooks: P
       input: root.querySelector<HTMLInputElement>('.place-input')!,
       clear: root.querySelector<HTMLButtonElement>('.place-clear')!,
       list: root.querySelector<HTMLElement>('.place-list')!,
+      wait: root.querySelector<HTMLElement>('.place-wait')!,
       query: '',
       cands: [],
       active: -1,
@@ -133,8 +142,13 @@ export function mountPlaceBar(slot: HTMLElement, scroller: HTMLElement, hooks: P
     }
   })
   const byInput = (el: EventTarget | null): FieldState | undefined => fields.find((fs) => fs.input === el)
-  /** 選んだ場所についての、情報の提供元（Google が返したときだけ出す） */
-  const credits: Record<PlaceField, PlaceLocation['attributions']> = { origin: [], dest: [] }
+  /** 地図に目印を出している Google の候補の、情報の提供元（Google が返したときだけ出す。地図を押すのを待っているあいだだけ） */
+  const credits: Record<PlaceField, GoogleSpot['attributions']> = { origin: [], dest: [] }
+  /**
+   * 利用者の操作の通し番号。Google の候補を選んでから場所の返事が届くまでのあいだに、ほかの操作
+   * （「消す」・別の欄に移る・打ち直す・地図を押す・別の場所を選ぶ）があったら、その候補は使わない（目印も案内も出さない）
+   */
+  let ticket = 0
 
   function setValue(fs: FieldState, v: string): void {
     fs.input.value = v
@@ -220,6 +234,7 @@ export function mountPlaceBar(slot: HTMLElement, scroller: HTMLElement, hooks: P
     const text = fs.input.value.trim()
     fs.clear.classList.toggle('shown', fs.input.value !== '')
     if (text === fs.query) return
+    ticket++
     if ([...text].length < MIN_CHARS) {
       closeList(fs)
       return
@@ -244,14 +259,13 @@ export function mountPlaceBar(slot: HTMLElement, scroller: HTMLElement, hooks: P
     else fs.input.removeAttribute('aria-activedescendant')
   }
 
-  function finish(fs: FieldState, place: PickedPlace, attributions: PlaceLocation['attributions']): void {
+  /** 候補を選び終えた：一覧を閉じ、欄に名前を入れ、欄を離れる。decide は、選んだあとの処理（check.ts。その中で sync が呼ばれる） */
+  function finish(fs: FieldState, name: string, decide: () => void): void {
     closeList(fs)
-    credits[fs.field] = attributions
-    renderCredit()
-    setValue(fs, place.name)
-    hooks.onSelect(fs.field, place)
-    // 選んだら欄を離れる（スマホではキーボードが閉じて地図が見える。続けて打ち直すときは、欄に入り直すと全部が選ばれた状態になる。
-    // 欄に入ったままだと、続けて打った文字が、選んだ名前の後ろに付いてしまう）
+    setValue(fs, name)
+    decide()
+    // 選んだら欄を離れる（スマホではキーボードが閉じて、検索バーが元の場所に戻り、地図が見える。続けて打ち直すときは、欄に入り直すと
+    // 全部が選ばれた状態になる。欄に入ったままだと、続けて打った文字が、選んだ名前の後ろに付いてしまう）
     fs.input.blur()
   }
 
@@ -260,25 +274,36 @@ export function mountPlaceBar(slot: HTMLElement, scroller: HTMLElement, hooks: P
     if (!c || fs.busy) return
     window.clearTimeout(fs.timer)
     if (c.local) {
+      // 手元のデータの候補：選んだらすぐ、その場所に決まる
+      const place: PickedPlace = { name: c.name, lat: c.local.lat, lon: c.local.lon }
       renewPlaceSession()
-      finish(fs, { name: c.name, lat: c.local.lat, lon: c.local.lon }, [])
+      finish(fs, place.name, () => hooks.onSelect(fs.field, place))
       return
     }
     if (!c.google) return
     const text = fs.query
+    const mine = ++ticket
     fs.busy = true
     fs.list.querySelector(`[data-i="${i}"]`)?.classList.add('busy')
-    const loc = await fetchPlaceLocation(c.google)
+    const spot = await fetchPlaceSpot(c.google)
     // 位置を問い合わせるとセッションが終わるので、次に打つときは新しいセッションにする
     renewPlaceSession()
     fs.busy = false
-    if (!loc) {
+    if (ticket !== mine) {
+      // 返事を待っているあいだに、ほかの操作があった：この候補は使わない
+      fs.list.querySelector('.busy')?.classList.remove('busy')
+      if (document.activeElement !== fs.input) setValue(fs, hooks.label(fs.field))
+      return
+    }
+    if (!spot) {
       // 位置を取れなかった：以後は Google の候補を使わない。手元のデータの候補だけを出し直す
       if (fs.query === text && document.activeElement === fs.input) renderFor(fs, text)
       else setValue(fs, hooks.label(fs.field))
       return
     }
-    finish(fs, { name: c.name, lat: loc.lat, lon: loc.lon, viewport: loc.viewport }, loc.attributions)
+    // Google の候補：場所は決めない。地図をその場所へ寄せて、利用者が地図を押すのを待つ（spot は位置を持たない）
+    credits[fs.field] = spot.attributions
+    finish(fs, spot.name, () => hooks.onGoogleSpot(fs.field, spot))
   }
 
   function onKeydown(fs: FieldState, ev: KeyboardEvent): void {
@@ -380,7 +405,8 @@ export function mountPlaceBar(slot: HTMLElement, scroller: HTMLElement, hooks: P
   bar.addEventListener('focusin', (ev) => {
     const fs = byInput(ev.target)
     if (!fs) return
-    hooks.onFocus()
+    ticket++
+    hooks.onFocus(fs.field)
     enterCompact()
     // 選ばれている場所の名前が入っているときは、全部を選んだ状態にする（そのまま打てば置きかわる）。
     // クリックで入ったときは、ブラウザが文字の位置にカーソルを置いたあとで選び直す。そのあいだに打ち始めていたら何もしない
@@ -394,7 +420,7 @@ export function mountPlaceBar(slot: HTMLElement, scroller: HTMLElement, hooks: P
   bar.addEventListener('focusout', (ev) => {
     const fs = byInput(ev.target)
     if (!fs) return
-    // 候補を選ばずに欄を離れた：打ちかけの文字は捨てて、いま選ばれている場所の名前に戻す
+    // 候補を選ばずに欄を離れた：打ちかけの文字は捨てて、いま選ばれている場所（地図を押すのを待っているあいだは、候補）の名前に戻す
     closeList(fs)
     if (!fs.busy) setValue(fs, hooks.label(fs.field))
     const to = ev.relatedTarget
@@ -430,8 +456,10 @@ export function mountPlaceBar(slot: HTMLElement, scroller: HTMLElement, hooks: P
       const fs = fields.find((f) => f.clear === clear)
       if (!fs) return
       const had = hooks.label(fs.field) !== ''
+      ticket++
       closeList(fs)
       setValue(fs, '')
+      fs.wait.hidden = true
       credits[fs.field] = []
       renderCredit()
       if (had) hooks.onClear(fs.field)
@@ -440,14 +468,14 @@ export function mountPlaceBar(slot: HTMLElement, scroller: HTMLElement, hooks: P
 
   return {
     sync(): void {
+      ticket++
+      const waiting = hooks.waiting()
       for (const fs of fields) {
-        const label = hooks.label(fs.field)
         closeList(fs)
-        if (fs.input.value !== label) {
-          // 候補から選んだ名前と違う＝地図などで選び直された。提供元の表示は消す
-          credits[fs.field] = []
-        }
-        setValue(fs, label)
+        setValue(fs, hooks.label(fs.field))
+        fs.wait.hidden = waiting !== fs.field
+        // 提供元の表示は、その候補の目印を地図に出しているあいだだけ
+        if (waiting !== fs.field) credits[fs.field] = []
       }
       renderCredit()
     },

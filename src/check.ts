@@ -50,8 +50,9 @@ import {
 } from './transit/sources.ts'
 import { hasOdptToken } from './odptToken.ts'
 import { matchLocalPlaces, type LocalPlace } from './localPlaces.ts'
-import { placeSuggestDisabled } from './placeSuggest.ts'
-import { mountPlaceBar, type PickedPlace } from './placeBar.ts'
+import { placeSuggestDisabled, showSpotOnMap, type GoogleSpot, type SpotMark } from './placeSuggest.ts'
+import { mountPlaceBar, type PickedPlace, type PlaceField } from './placeBar.ts'
+import { placeView } from './placeView.ts'
 
 interface DemoSource {
   municipality: string
@@ -147,6 +148,12 @@ let originLabel = ''
 // 公表されている路線バス等（gtfs-data.jp）を足して組み、乗り継ぎを考慮して探す（src/transit/）。
 let pickMode: 'origin' | 'dest' = 'origin'
 let dest: Pt | null = null
+/**
+ * 検索バーで Google の候補を選んだあと、利用者が地図を押して場所を決めるのを待っているあいだの状態。
+ * 持つのは、どの欄か・欄に出す候補の名前・地図の上の薄い目印・待ち始める前の地図の案内だけ。
+ * **Google から受け取った位置は持たない**（placeSuggest.ts の中にだけある。出発地・目的地は、利用者が地図を押した位置で決まる）
+ */
+let waiting: { field: PlaceField; name: string; mark: SpotMark | null; hintBefore: { text: string; hidden: boolean } } | null = null
 let tt: Timetable | null = null
 let ttBuilding: Promise<Timetable> | null = null
 /** いまの時刻表に入れた固定路線の組（キーの並び）。場所が変わって組が変われば組み直す */
@@ -283,12 +290,77 @@ let gLines: any[] = []
 
 /** 地図のタップ（両エンジン共通の処理） */
 function handleTap(lat: number, lon: number): void {
-  if (pickMode === 'dest') setDest(lat, lon, '地図で選んだ場所')
+  // Google の候補を選んで待っているあいだは、その欄の場所を、押した位置で決める（候補の位置に合わせたり、置きかえたりしない）
+  const field = waiting ? waiting.field : pickMode
+  if (field === 'dest') setDest(lat, lon, '地図で選んだ場所')
   else setOrigin(lat, lon, '地図で選んだ場所')
 }
 
-/** 出発地（乗りたい場所）を決める。地図を押したときも、検索バーの候補から選んだときも、ここを通る */
+/** 地図の上の案内を出す */
+function showMapHint(text: string): void {
+  const hint = document.getElementById('map-hint')
+  if (!hint) return
+  hint.textContent = text
+  hint.removeAttribute('hidden')
+}
+
+/**
+ * 検索バーで Google の候補を選んだ：場所は決めない。地図をその場所の周囲まで寄せて薄い目印を置き、利用者が地図を押すのを待つ。
+ * その欄にすでに決まっていた場所は消す（欄には候補の名前が出るので、前の場所の「この場所から乗れる？」や検索結果が残ると、
+ * 候補の場所についての表示に見えてしまう）。
+ */
+function waitForTap(field: PlaceField, spot: GoogleSpot): void {
+  const hint = document.getElementById('map-hint')
+  const hintBefore = waiting ? waiting.hintBefore : { text: hint?.textContent ?? '', hidden: hint?.hasAttribute('hidden') ?? true }
+  waiting?.mark?.remove()
+  waiting = null
+  searchSeq++
+  searching = false
+  journeys = null
+  stationResult = null
+  stationArrive = ''
+  if (field === 'origin') {
+    picked = null
+    originLabel = ''
+  } else dest = null
+  waiting = { field, name: spot.name, mark: null, hintBefore }
+  pickMode = field
+  renderPanel()
+  renderMap()
+  waiting.mark = showSpot(spot)
+  showMapHint(field === 'origin' ? '地図の、乗りたい場所を押してください' : '地図の、行き先を押してください')
+  // スマホでは、地図のすぐ下に検索バー（候補の名前と「地図を押すと決まります」）が見えるところまで戻す
+  if (window.matchMedia('(max-width: 899px)').matches) panel.scrollTo({ top: 0 })
+  placeBar.sync()
+}
+
+/**
+ * 地図を押すのを待つのを終える：目印を消す。案内は、restoreHint なら待ち始める前の状態に戻し、そうでなければ消す。
+ * 画面（パネル・検索バー）の描き直しは、呼んだ側で行う
+ */
+function endWaiting(restoreHint: boolean): void {
+  if (!waiting) return
+  const { mark, hintBefore } = waiting
+  mark?.remove()
+  waiting = null
+  pickMode = 'origin'
+  const hint = document.getElementById('map-hint')
+  if (!hint) return
+  if (restoreHint && !hintBefore.hidden) showMapHint(hintBefore.text)
+  else hint.setAttribute('hidden', '')
+}
+
+/** 地図を押さずに、待つのをやめる（別の欄に移った・「やめる」を押した）：目印と案内を消し、欄の候補の名前も消す */
+function cancelWaiting(): void {
+  if (!waiting) return
+  endWaiting(false)
+  renderPanel()
+  placeBar.sync()
+}
+
+/** 出発地（乗りたい場所）を決める。地図を押したときも、検索バーの手元のデータの候補から選んだときも、ここを通る */
 function setOrigin(lat: number, lon: number, label: string): void {
+  if (waiting?.field === 'origin') endWaiting(false)
   stationArrive = ''
   picked = { lat, lon }
   originLabel = label
@@ -301,17 +373,20 @@ function setOrigin(lat: number, lon: number, label: string): void {
   if (hit && hit !== area) area = hit
   renderMap()
   renderPanel()
-  document.getElementById('map-hint')?.setAttribute('hidden', '')
+  // 目的地が地図を押すのを待っているあいだは、その案内を残す
+  if (!waiting) document.getElementById('map-hint')?.setAttribute('hidden', '')
   placeBar.sync()
 }
 
-/** 行き先を決める。地図を押したときも、検索バーの候補から選んだときも、ここを通る */
+/** 行き先を決める。地図を押したときも、検索バーの手元のデータの候補から選んだときも、ここを通る */
 function setDest(lat: number, lon: number, name: string): void {
+  // 待っていたのが目的地なら、案内は待ち始める前の状態に戻す（出発地がまだなら「乗りたい場所を押してください」が残る）
+  if (waiting?.field === 'dest') endWaiting(true)
   stationArrive = ''
   dest = { lat, lon, name }
-  pickMode = 'origin'
+  if (!waiting) pickMode = 'origin'
   // 出発地がまだのとき（検索バーで目的地を先に入れたとき）は、「乗りたい場所を押してください」の案内を残す
-  if (picked) document.getElementById('map-hint')?.setAttribute('hidden', '')
+  if (picked && !waiting) document.getElementById('map-hint')?.setAttribute('hidden', '')
   void runSearch()
   renderMap()
   renderPanel()
@@ -1278,6 +1353,8 @@ function areaCenter(): { lat: number; lon: number } {
 
 /** 検索バーの「消す」と、行き先の「消す」：その欄の場所を消す。調べている途中の検索と、出ていた結果も捨てる */
 function clearPlace(field: 'origin' | 'dest'): void {
+  // その欄が地図を押すのを待っていたら、やめる（目印と案内を消す）
+  if (waiting?.field === field) endWaiting(false)
   searchSeq++
   searching = false
   journeys = null
@@ -1300,14 +1377,22 @@ const placeBar = mountPlaceBar(placeSlot, panel, {
     const c = areaCenter()
     return { lat: c.lat, lng: c.lon }
   },
-  label: (field) => (field === 'origin' ? (picked ? originLabel : '') : (dest?.name ?? '')),
-  onFocus: loadStationPlaces,
+  label: (field) => (waiting?.field === field ? waiting.name : field === 'origin' ? (picked ? originLabel : '') : (dest?.name ?? '')),
+  waiting: () => waiting?.field ?? null,
+  onFocus: (field) => {
+    loadStationPlaces()
+    // 別の欄に移った：前の欄の目印と案内を残さない
+    if (waiting && waiting.field !== field) cancelWaiting()
+  },
+  // 手元のデータの候補（乗り場・降り場、バス停、駅）：選んだらすぐ決まる
   onSelect: (field, place) => {
     if (field === 'origin') setOrigin(place.lat, place.lon, place.name)
     else setDest(place.lat, place.lon, place.name)
     // 選んだ場所の周囲まで寄せる。出発地と目的地がそろって経路が出たら、検索のあとで経路全体に寄せ直す（runSearch）
     focusPlace(place)
   },
+  // Google の候補：場所は決めない（spot は位置を持たない）。地図を寄せて、地図を押すのを待つ
+  onGoogleSpot: waitForTap,
   onClear: clearPlace,
 })
 
@@ -1459,11 +1544,16 @@ function onSearchAction(btn: HTMLElement): void {
       break
     }
     case 'cancel-dest':
+      // 検索バーで Google の候補を選んで待っていたら、その目印も消す
+      if (waiting?.field === 'dest') endWaiting(false)
       pickMode = 'origin'
       document.getElementById('map-hint')?.setAttribute('hidden', '')
       renderPanel()
+      placeBar.sync()
       break
     case 'quick-dest':
+      // 検索バーで Google の候補を選んで目的地を待っていたら、やめる（目印と案内を残さない）
+      if (waiting?.field === 'dest') endWaiting(false)
       dest = { lat: Number(btn.dataset.lat), lon: Number(btn.dataset.lon), name: btn.dataset.name ?? '行き先' }
       stationArrive = ''
       pickMode = 'origin'
@@ -1701,66 +1791,37 @@ function mapOverlayBottom(withNote: boolean): number {
   return bottom
 }
 
-/** 候補から選んだ場所に寄せるときの、いちばん大きい拡大（寄りすぎない大きさ）。周囲の範囲が無い場所（駅・停留所など）はこの大きさ */
-const PLACE_ZOOM = 16
-
-/** メルカトル図法での位置（0〜1）。Google マップも地理院地図も、拡大 z のとき全体が 256×2^z px */
-const mercX = (lon: number): number => (lon + 180) / 360
-const mercY = (lat: number): number => {
-  const sin = Math.sin((lat * Math.PI) / 180)
-  return 0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)
-}
-const mercLat = (y: number): number => (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180) / Math.PI
-
-/**
- * 候補から選んだ場所を見せる、地図の中心と拡大。
- * 周囲の範囲（viewport）があれば、それと場所の点が、余白を除いた中に入るいちばん大きい拡大（PLACE_ZOOM まで）。無ければ PLACE_ZOOM。
- * 余白が上下左右でちがうぶん、中心をずらす（上の余白が大きければ、場所は地図のまん中より下に来る）
- */
-function placeView(
-  p: PickedPlace,
-  w: number,
-  h: number,
-  pad: { top: number; right: number; bottom: number; left: number },
-): { lat: number; lon: number; zoom: number } {
-  let zoom = PLACE_ZOOM
-  let cx = mercX(p.lon)
-  let cy = mercY(p.lat)
-  const vp = p.viewport
-  if (vp) {
-    const x0 = Math.min(mercX(vp.west), cx)
-    const x1 = Math.max(mercX(vp.east), cx)
-    const y0 = Math.min(mercY(vp.north), cy)
-    const y1 = Math.max(mercY(vp.south), cy)
-    const availW = Math.max(1, w - pad.left - pad.right)
-    const availH = Math.max(1, h - pad.top - pad.bottom)
-    const fit = Math.floor(Math.log2(Math.min(availW / (256 * Math.max(x1 - x0, 1e-9)), availH / (256 * Math.max(y1 - y0, 1e-9)))))
-    zoom = Math.max(3, Math.min(PLACE_ZOOM, fit))
-    cx = (x0 + x1) / 2
-    cy = (y0 + y1) / 2
-  }
-  const size = 256 * 2 ** zoom
-  return {
-    lat: mercLat(cy - (pad.top - pad.bottom) / 2 / size),
-    lon: (cx - (pad.left - pad.right) / 2 / size) * 360 - 180,
-    zoom,
-  }
-}
-
 /**
  * 検索バーの候補から選んだ場所の、周囲が分かる大きさまで地図を寄せる（地図を押して選んだときは寄せない）。
  * 上の余白は、経路に寄せるとき（fitRoute）と同じ考え方：凡例（と、出ていれば注意書き）の下に、場所の印がまるごと収まる大きさ
  */
 function focusPlace(p: PickedPlace): void {
-  const el = document.getElementById('map')!
-  if ((!gmap && !lmap) || el.clientWidth === 0 || el.clientHeight === 0) return
-  const noteShown = !(document.getElementById('map-road-note')?.hasAttribute('hidden') ?? true)
-  const top = mapOverlayBottom(noteShown) + (gmap ? MARK_UP_GOOGLE : MARK_UP_LEAFLET)
-  const v = placeView(p, el.clientWidth, el.clientHeight, { top, right: FIT_PAD, bottom: FIT_PAD, left: FIT_PAD })
+  const frame = placeFrame()
+  if (!frame) return
+  const v = placeView(p, frame.width, frame.height, frame.pad)
   if (gmap) {
     gmap.setZoom(v.zoom)
     gmap.setCenter({ lat: v.lat, lng: v.lon })
   } else if (lmap) lmap.setView([v.lat, v.lon], v.zoom, { animate: false })
+}
+
+/** 候補の場所に寄せるときの、地図の大きさと余白。地図がまだ無い・大きさが無いときは null */
+function placeFrame(): { width: number; height: number; pad: { top: number; right: number; bottom: number; left: number } } | null {
+  const el = document.getElementById('map')!
+  if ((!gmap && !lmap) || el.clientWidth === 0 || el.clientHeight === 0) return null
+  const noteShown = !(document.getElementById('map-road-note')?.hasAttribute('hidden') ?? true)
+  const top = mapOverlayBottom(noteShown) + (gmap ? MARK_UP_GOOGLE : MARK_UP_LEAFLET)
+  return { width: el.clientWidth, height: el.clientHeight, pad: { top, right: FIT_PAD, bottom: FIT_PAD, left: FIT_PAD } }
+}
+
+/**
+ * 検索バーで選んだ Google の候補の場所まで、Google の地図を寄せ、薄い目印を置く（寄せ方は focusPlace と同じ）。
+ * 位置は placeSuggest.ts の中にだけあり、ここでは読めない。Google の候補は Google の地図のときだけ出るので、地理院地図の分は無い
+ */
+function showSpot(spot: GoogleSpot): SpotMark | null {
+  const frame = placeFrame()
+  if (!gmap || !frame) return null
+  return showSpotOnMap(gmap, spot, frame)
 }
 
 /** 見ているエリアの乗り場と区域の全体が入るように寄せる */
