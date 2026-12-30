@@ -476,7 +476,7 @@ function journeyMarks(j: { legs: Leg[] }): { lat: number; lon: number; n: number
 function legStyle(leg: Leg): { color: string; weight: number; dash: boolean } {
   if (leg.kind === 'walk') return { color: '#4f6656', weight: 4, dash: true }
   if (leg.kind === 'rail') return { color: '#5b6b8c', weight: 5, dash: true }
-  if (leg.kind === 'flex') return { color: '#d2437f', weight: 6, dash: true }
+  if (leg.kind === 'flex' || leg.kind === 'flexOpen') return { color: '#d2437f', weight: 6, dash: true }
   return { color: readableRouteColor(leg.pattern.color), weight: 7, dash: false }
 }
 
@@ -960,9 +960,9 @@ function searchCard(): string {
     else if (journeys && journeys.length === 0 && stationResult) {
       // 途中までの案内（範囲の外から／外へ）。全体の所要と到着時刻は出さない
       const sr = stationResult
-      const dateText = sr.shifted
-        ? `${dateLabel(asked)} ${when.time} には行き方がありません。${dateLabel(sr.date)} の行き方です。`
-        : `${dateLabel(asked)} の行き方です。`
+      // 「駅まで来れば」の向きは出発したい時刻では絞っていないので、日をずらしたときの文に時刻を入れない
+      const askedText = sr.journey.dir === 'in' ? dateLabel(asked) : `${dateLabel(asked)} ${when.time}`
+      const dateText = sr.shifted ? `${askedText} には行き方がありません。${dateLabel(sr.date)} の行き方です。` : `${dateLabel(asked)} の行き方です。`
       // 途中までの案内を出すときは、見つからない理由（乗り場まで遠い、など）は出さない（話が食い違うため）
       result = `<div class="jr-list">${stationJourneyHtml(sr.journey, dateText)}</div>
         ${pastNote}

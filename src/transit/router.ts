@@ -24,6 +24,7 @@ import {
   type TFlex,
   type TPattern,
   type TTrip,
+  type TWindow,
   type Timetable,
 } from './timetable.ts'
 
@@ -37,6 +38,11 @@ export type Leg =
   | { kind: 'walk'; from: Pt; to: Pt; sec: number; m: number }
   | { kind: 'bus'; pattern: TPattern; trip: TTrip; fromIdx: number; toIdx: number; dep: number; arr: number }
   | { kind: 'flex'; flex: TFlex; from: Pt; to: Pt; dep: number; arr: number; fromZone: boolean; toZone: boolean; booking?: ViewBooking }
+  /**
+   * 駅から先のデマンド交通（「◯◯駅まで来れば、行けます」の向きだけ）。駅に着く時刻がこのページでは分からないので、
+   * 乗る時刻・着く時刻は持たない。所要の目安（迎えの時間を含む）と、その日に乗れる時間帯だけを持つ
+   */
+  | { kind: 'flexOpen'; flex: TFlex; from: Pt; to: Pt; rideSec: number; windows: TWindow[] }
   /** 範囲の外の区間（鉄道など）。時刻表に無いので時刻は持たない。stationEnd はどちらの端が駅か */
   | { kind: 'rail'; from: Pt; to: Pt; stationEnd: 'from' | 'to' }
 
@@ -251,7 +257,7 @@ export function search(tt: Timetable, origin: Pt, dest: Pt, opts: SearchOptions)
     if (rides === 0) return
     // 家を出る時刻：最初の乗り物の出発から、そこまでの徒歩を引く
     const first = legs.findIndex((l) => l.kind !== 'walk')
-    const firstRide = legs[first] as Exclude<Leg, { kind: 'walk' | 'rail' }>
+    const firstRide = legs[first] as Exclude<Leg, { kind: 'walk' | 'rail' | 'flexOpen' }>
     const dep = firstRide.dep - (first > 0 ? (legs[0] as { sec: number }).sec : 0)
     const walkM = legs.reduce((a, l) => a + (l.kind === 'walk' ? l.m : 0), 0)
     candidates.push({ legs, dep, arr, rides, walkM })
@@ -413,7 +419,7 @@ export interface StationJourney {
   /** 'in'：出発地が範囲の外で「◯◯駅まで来れば、行けます」。'out'：行き先が範囲の外で「◯◯駅までは、行けます」 */
   dir: 'in' | 'out'
   station: Station
-  /** 範囲の外の区間は kind:'rail'。範囲の中はデマンド交通（kind:'flex'）か徒歩（kind:'walk'） */
+  /** 範囲の外の区間は kind:'rail'。範囲の中はデマンド交通（'out' は時刻つきの kind:'flex'、'in' は時刻なしの kind:'flexOpen'）か徒歩（kind:'walk'） */
   legs: Leg[]
 }
 
@@ -422,6 +428,9 @@ export interface StationJourney {
  *  a. 出発地が範囲の外・行き先が降車区域の中：そのエリアの乗車区域の中にある駅のうち、行き先にいちばん近い駅から、デマンド交通で行き先まで
  *  b. 出発地が乗車区域の中・行き先が範囲の外：そのエリアの降車区域の中にある駅のうち、出発地にいちばん近い駅まで、デマンド交通で
  * 駅と行き先（出発地）が STATION_WALK_M 以内なら徒歩。運行日・時間帯・予約の締切は search() と同じ判定。
+ * ただし a（駅まで来れば）は、駅に着く時刻が分からないので、出発したい時刻（opts.depSec）では絞らない。その日が運行日で、
+ * まだ予約が間に合う時間帯が残っているかだけを見て、乗る時刻・着く時刻は出さない（kind:'flexOpen'。2026-12-30）。
+ * 出発したい時刻をそのまま駅で乗る時刻にすると、7:30 に仙台を出る人が 7:30 に船引駅で乗ることになってしまうため。
  * 範囲の中に駅が無ければ null（「見つかりませんでした」のまま）。
  * 出発地がどれかのエリアの乗車区域の中にあり、行き先もどれかのエリアの降車区域の中にあるとき（エリアをまたぐ移動。
  * 例：都路 → 船引）も null。別のエリアの中を「範囲の外」と見なして「◯◯駅まで鉄道などで」と誤って案内しないため（2026-12-30）。
@@ -461,6 +470,19 @@ export function viaStation(tt: Timetable, origin: Pt, dest: Pt, stations: Statio
     }
     return null
   }
+  /**
+   * 駅 → 行き先のデマンド区間（時刻なし）。出発したい時刻では絞らず、その日が運行日で、予約がまだ間に合う時間帯
+   * （きょうなら、いまから予約して乗っても時間帯の終わりまでに着ける）が1つでも残っていれば、その時間帯を返す
+   */
+  const flexOpenLeg = (f: TFlex, from: Pt, to: Pt): Leg | null => {
+    if (!calendarRuns(f.calendar, ymd, dow)) return null
+    const rideSec = FLEX_BOARD_SEC + flexRideSec(distanceM(from.lat, from.lon, to.lat, to.lon))
+    const windows = f.windows.filter((w) => {
+      const pickup = applyBooking(w.start, w.booking ?? f.booking, opts.date, now)
+      return pickup !== null && pickup + rideSec <= w.end
+    })
+    return windows.length > 0 ? { kind: 'flexOpen', flex: f, from, to, rideSec, windows } : null
+  }
 
   if (tt.flex.some((f) => inZones(origin, f.pickupZones)) && tt.flex.some((f) => inZones(dest, f.dropZones))) return null
 
@@ -473,7 +495,7 @@ export function viaStation(tt: Timetable, origin: Pt, dest: Pt, stations: Statio
       const sp = stPt(st)
       const rail: Leg = { kind: 'rail', from: origin, to: sp, stationEnd: 'to' }
       if (distanceM(sp.lat, sp.lon, dest.lat, dest.lon) <= STATION_WALK_M) return { dir: 'in', station: st, legs: [rail, walk(sp, dest)] }
-      const leg = flexLeg(f, sp, dest, false, true)
+      const leg = flexOpenLeg(f, sp, dest)
       if (leg) return { dir: 'in', station: st, legs: [rail, leg] }
     } else if (originIn && !destIn) {
       const st = nearestTo(stations.filter((s) => inZones(s, f.dropZones)), origin)

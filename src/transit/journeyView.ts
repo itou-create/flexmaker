@@ -43,6 +43,38 @@ export function bookingNote(b: ViewBooking | undefined, dep: number): string {
   return '当日でも予約できます。'
 }
 
+/**
+ * 予約の決まりを、乗る時刻を入れずに一言で（駅に着く時刻がまだ分からないときに使う）。
+ * 「乗る30分前までに電話で予約してください。」「前の日の 16:30 までに電話で予約してください。」
+ */
+export function bookingRuleText(b: ViewBooking | undefined): string {
+  if (!b) return '電話で予約してください。'
+  if (b.type === 0) return '予約なしで、その場で呼べます。'
+  if (b.type === 2) {
+    const day = (b.lastDay ?? 1) === 1 ? '前の日' : `${b.lastDay}日前`
+    return b.lastTime ? `${day}の ${b.lastTime} までに電話で予約してください。` : `${day}までに電話で予約してください。`
+  }
+  if (b.durationMin && b.durationMin > 0) return `乗る${fmtDuration(b.durationMin * 60)}前までに電話で予約してください。`
+  return '当日でも予約できます。電話で予約してください。'
+}
+
+/** 同じ予約の決まりか（便ごとの決まりが、エリアの決まりと違うときだけ書き添えるため） */
+function sameBooking(a: ViewBooking | undefined, b: ViewBooking | undefined): boolean {
+  return bookingRuleText(a) === bookingRuleText(b)
+}
+
+/** 時間帯を「7:00〜18:30」に。続いている時間帯（6:30〜7:30 と 7:30〜18:30）は1つにまとめる */
+function windowsText(ws: { start: number; end: number }[]): string {
+  const sorted = [...ws].sort((a, b) => a.start - b.start)
+  const merged: { start: number; end: number }[] = []
+  for (const w of sorted) {
+    const last = merged[merged.length - 1]
+    if (last && w.start <= last.end) last.end = Math.max(last.end, w.end)
+    else merged.push({ start: w.start, end: w.end })
+  }
+  return merged.map((w) => `${fmtTime(w.start)}〜${fmtTime(w.end)}`).join('、')
+}
+
 function legHtml(leg: Leg): string {
   if (leg.kind === 'walk') {
     return `<li class="jr-leg jr-walk">
@@ -75,6 +107,29 @@ function legHtml(leg: Leg): string {
       <span class="jr-ico" aria-hidden="true">🚆</span>
       <div class="jr-body"><div class="jr-main">${text}</div><div class="jr-sub">（この区間の時刻は、このページでは調べていません）</div></div>
     </li>`
+  }
+  if (leg.kind === 'flexOpen') {
+    // 駅から先のデマンド交通。駅に着く時刻が分からないので、乗る時刻・着く時刻・「◯時ごろまでに予約」は書かない
+    const f = leg.flex
+    const station = leg.from.name ?? '駅'
+    const tel = f.phone ? `<a class="jr-tel" href="tel:${esc(f.phone.replace(/[^\d+-]/g, ''))}">📞 ${esc(f.phone)}</a>` : ''
+    const base = f.booking
+    const lead = base && base.type === 0 ? '' : `${esc(station)}に着く時刻が決まったら、`
+    // 便ごとに決まりが違う時間帯（朝の便だけ前日締切、など）は、その決まりも書く
+    const extra = leg.windows
+      .filter((w) => w.booking && !sameBooking(w.booking, base))
+      .map((w) => `<div class="jr-note">${fmtTime(w.start)}〜${fmtTime(w.end)} に乗るときは、${esc(bookingRuleText(w.booking))}</div>`)
+      .join('')
+    return `<li class="jr-leg jr-flex">
+    <span class="jr-ico" aria-hidden="true">🚕</span>
+    <div class="jr-body">
+      <div class="jr-route"><span class="jr-chip jr-chip-flex">${esc(f.areaName || f.serviceName)}</span> 予約制</div>
+      <div class="jr-main">${esc(station)}から <b>約${fmtDuration(leg.rideSec)}</b><span class="jr-sub">（迎えの時間を含む目安）</span></div>
+      <div class="jr-main">この日に乗れる時間：<b>${windowsText(leg.windows)}</b></div>
+      <div class="jr-note">${lead}${esc(bookingRuleText(base))} ${tel}</div>
+      ${extra}
+    </div>
+  </li>`
   }
   const f = leg.flex
   const fromName = leg.fromZone ? '乗りたい場所（区域の中）' : (leg.from.name ?? '乗り場')
