@@ -827,7 +827,7 @@ async function runSearch(): Promise<void> {
   renderPanel()
   renderMap()
   const j = journeys[0] ?? stationResult?.journey
-  if (j) fitPts(j.legs.flatMap(legPts))
+  if (j) fitRoute(j)
   // 結果が欄の先頭に来るまで送る（スマホ＝地図のすぐ下、パソコン＝右の欄の先頭。幅に関係なく行う。
   // パソコンの大きい画面でも、結果は欄の下のほうに出て、送らないと見えない）。
   // 見つかったときは結果の一覧（.jr-list）の先頭、見つからなかったときは乗りつぎ検索のカード（.jr-card）の先頭
@@ -1280,7 +1280,7 @@ async function main(): Promise<void> {
       renderPanel()
       renderMap()
       const j = journeys?.[selectedJourney]
-      if (j) fitPts(j.legs.flatMap(legPts))
+      if (j) fitRoute(j)
       return
     }
     const btn = t.closest<HTMLElement>('[data-area]')
@@ -1342,7 +1342,7 @@ function ptsOf(a: ViewArea): [number, number][] {
 }
 
 /** [緯度, 経度] の列が全部入るように寄せる（両エンジン対応） */
-function fitPts(pts: [number, number][]): void {
+function fitPts(pts: [number, number][], topPad?: number): void {
   if (pts.length === 0) return
   if (gmap) {
     const g = gapi()
@@ -1353,11 +1353,56 @@ function fitPts(pts: [number, number][]): void {
     }
     const b = new g.maps.LatLngBounds()
     for (const [lat, lng] of pts) b.extend({ lat, lng })
-    gmap.fitBounds(b, 20)
+    gmap.fitBounds(b, topPad === undefined ? FIT_PAD : { top: topPad, right: FIT_PAD, bottom: FIT_PAD, left: FIT_PAD })
   } else if (lmap) {
-    if (pts.length >= 2) lmap.fitBounds(L.latLngBounds(pts as L.LatLngExpression[]), { padding: [20, 20], animate: false })
-    else lmap.setView(pts[0] as L.LatLngExpression, 14, { animate: false })
+    if (pts.length < 2) lmap.setView(pts[0] as L.LatLngExpression, 14, { animate: false })
+    else if (topPad === undefined) lmap.fitBounds(L.latLngBounds(pts as L.LatLngExpression[]), { padding: [FIT_PAD, FIT_PAD], animate: false })
+    else
+      lmap.fitBounds(L.latLngBounds(pts as L.LatLngExpression[]), {
+        paddingTopLeft: [FIT_PAD, topPad],
+        paddingBottomRight: [FIT_PAD, FIT_PAD],
+        animate: false,
+      })
   }
+}
+
+/** 地図を寄せるときの余白（px）。エリア全体に寄せるとき（fitArea・fitAll）は上下左右ともこの大きさ */
+const FIT_PAD = 20
+/** Google マップの印（番号つきの丸・行き先の丸）が、点から上に出る大きさ（半径 12〜13.25px）＋すき間 */
+const MARK_UP_GOOGLE = 20
+/** 地理院地図の印が、点から上に出る大きさ。丸の上に「乗りたい場所」「行き先」の札が付く（札の上端まで 47px）＋すき間 */
+const MARK_UP_LEAFLET = 53
+
+/**
+ * 経路に寄せる。上の余白だけ、地図の上に重なっている凡例と注意書きの下に、いちばん上の印がまるごと収まる大きさにする
+ * （上下左右とも 20px だと、行き先の印が注意書きの下に隠れた）。
+ * 注意書きは道路の形が届いたあとに出るので、寄せる時点で出ていなくても、出る前提で場所を取る
+ * （＝ Google マップで表示していて、デマンド交通の区間があるとき。地理院地図では注意書きは出ない）。
+ * 道路の形が届いたときは寄せ直さない（見ている人が動かした地図を動かさないため）
+ */
+function fitRoute(j: { legs: Leg[] }): void {
+  const withNote = !!gmap && j.legs.some((leg) => roadModeOf(leg) === 'DRIVING')
+  fitPts(j.legs.flatMap(legPts), mapOverlayBottom(withNote) + (gmap ? MARK_UP_GOOGLE : MARK_UP_LEAFLET))
+}
+
+/**
+ * 地図の上に重なっている凡例（と注意書き）の下端が、地図の上端から何 px か。
+ * 幅で行数が変わる（注意書きはスマホで2行、パソコンで1行）ので、その場で測る。隠れている要素は、測るあいだだけ出す
+ */
+function mapOverlayBottom(withNote: boolean): number {
+  const wrap = document.querySelector<HTMLElement>('.check-map-wrap')
+  if (!wrap) return 0
+  const top = wrap.getBoundingClientRect().top
+  let bottom = 0
+  for (const id of withNote ? ['map-legend', 'map-road-note'] : ['map-legend']) {
+    const el = document.getElementById(id)
+    if (!el) continue
+    const hidden = el.hasAttribute('hidden')
+    if (hidden) el.removeAttribute('hidden')
+    bottom = Math.max(bottom, el.getBoundingClientRect().bottom - top)
+    if (hidden) el.setAttribute('hidden', '')
+  }
+  return bottom
 }
 
 /** 見ているエリアの乗り場と区域の全体が入るように寄せる */
