@@ -6,11 +6,14 @@
 // データは2通り：
 //   - デモ用に同梱した public/data/*.json（ODPT・CC BY 4.0。出典表示は必須）
 //   - #preview で開かれたとき：作成画面が localStorage に置いた作りかけデータ（src/preview.ts）
+//   - #tamura で開かれたとき：実例（src/gtfs/tamura.ts）を flexWriter → flexReader に通したもの（プレビューと同じ道筋）
 
 import './styles.css'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import { normalizeView, type FlexView, type ViewArea, type ViewStop } from './gtfs/flexReader.ts'
+import { normalizeView, readFlexFiles, type FlexView, type ViewArea, type ViewStop } from './gtfs/flexReader.ts'
+import { buildFlexFiles } from './gtfs/flexWriter'
+import { tamuraService } from './gtfs/tamura.ts'
 import { loadPreview } from './preview'
 import { areaColor } from './areaColors'
 import { CONTACT_URL, bookingText, contactLineHtml, daysText, windowsText } from './viewText'
@@ -57,6 +60,8 @@ interface DemoSource {
 interface DemoData {
   /** 同梱データのときだけある。無ければプレビュー表示 */
   source?: DemoSource
+  /** #tamura：実例（田村市）。このツールで作成したデータで、公式の案内ではない */
+  tamura?: boolean
   view: FlexView
   notices?: NoticeItem[]
 }
@@ -1020,8 +1025,18 @@ function renderPanel(): void {
     b?.infoUrl ? `<p><a href="${esc(b.infoUrl)}" target="_blank" rel="noopener">くわしい案内を見る</a></p>` : '',
   ].join('')
 
-  const flyerLink = `<p class="check-small"><a href="flyer.html${location.hash === '#preview' ? '#preview' : ''}" target="_blank" rel="noopener">🖨 このご案内をチラシ（A4）にして印刷する</a></p>`
-  const footer = s
+  // チラシは同梱データ（瑞穂町）と #preview の2通りだけなので、実例（#tamura）では出さない
+  const flyerLink = data.tamura
+    ? ''
+    : `<p class="check-small"><a href="flyer.html${location.hash === '#preview' ? '#preview' : ''}" target="_blank" rel="noopener">🖨 このご案内をチラシ（A4）にして印刷する</a></p>`
+  const footer = data.tamura
+    ? `<footer class="check-foot">
+      <p>田村市『田村らくらくタクシー』利用ガイド（令和6年4月1日発行）から、このツールで作成したデータ。公式の案内ではありません。最新の運行・予約方法は <a href="https://www.city.tamura.lg.jp/soshiki/1/rakuraku.html" target="_blank" rel="noopener">田村市の案内</a> でご確認ください。</p>
+      ${fixedSourcesHtml()}
+      ${stationSourceHtml()}
+      ${contactLineHtml()}
+    </footer>`
+    : s
     ? `<footer class="check-foot">
       <p>このページは公式の案内ではありません。最新の運行・予約方法は ${esc(s.provider)} の案内でご確認ください。</p>
       <p>データ出典：${esc(s.provider)}「${esc(s.serviceName)}」（<a href="${esc(s.datasetUrl)}" target="_blank" rel="noopener">公共交通オープンデータセンター</a>、<a href="${esc(s.licenseUrl)}" target="_blank" rel="noopener">${esc(s.license)}</a>）／ ${esc(s.fetchedOn)} 取得</p>
@@ -1067,7 +1082,7 @@ function renderPanel(): void {
     .join('')
 
   panel.innerHTML = `
-    ${s ? '' : '<div class="check-preview-band">プレビュー — 作成中のデータを表示しています</div>'}
+    ${s || data.tamura ? '' : '<div class="check-preview-band">プレビュー — 作成中のデータを表示しています</div>'}
     ${noticeBands}
     ${areaChips}
     ${nowCard}
@@ -1146,6 +1161,12 @@ async function main(): Promise<void> {
     const name = area.name || '作成中のサービス'
     sub.textContent = `${p.view.agencyName ? p.view.agencyName + ' ' : ''}「${name}」のプレビュー`
     document.title = `うちから乗れる？ — ${name}（プレビュー）`
+  } else if (location.hash === '#tamura') {
+    // 実例（田村市）。作成画面の「実例（田村市）」と同じデータを、プレビューと同じ道筋（書き出し → 読み込み）で表示する
+    data = { view: normalizeView(readFlexFiles(buildFlexFiles(tamuraService()))), tamura: true }
+    area = data.view.areas[0]
+    sub.textContent = '田村市「田村らくらくタクシー」（このツールで作成したデータ。公式の案内ではありません）'
+    document.title = 'うちから乗れる？ — 田村らくらくタクシー（実例）'
   } else {
     const res = await fetch('./data/mizuho_town_mizuho_area.json')
     if (!res.ok) {

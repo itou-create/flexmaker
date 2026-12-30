@@ -100,5 +100,6 @@ function render(): void {
       <button type="button" class="big" data-intro="example">サンプルで試す</button>
     </div>
     <p class="intro-note">入力したデータはこの端末の中だけで処理され、どこにも送られません。</p>
+    <p class="intro-note"><a href="check.html#tamura" target="_blank" rel="noopener">住民向けページを見る</a>（実例：田村市「田村らくらくタクシー」。このツールで作成したデータです）</p>
   </div>`
 }
