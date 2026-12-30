@@ -175,16 +175,26 @@ function shortest(net: RailNet, from: number[], to: number[]): [number, number][
   return out
 }
 
+/** railLegShape の結果。2本の線は区間の向きの順（'to'：access → rail／'from'：rail → access）で、最寄り駅の位置でつながる */
+export interface RailLegShape {
+  /** 最寄り駅（範囲の外の側にいちばん近い、線路の形がある駅）の名前。「三春駅」 */
+  station: string
+  /** 出発地〜最寄り駅（逆向きは、最寄り駅〜行き先）の2点。駅への行き方は調べていない（地図では「歩く」の線で描く） */
+  access: [number, number][]
+  /** 最寄り駅〜範囲の中の駅（逆向きは、範囲の中の駅〜最寄り駅）。線路の形に沿った線 */
+  rail: [number, number][]
+}
+
 /**
  * 鉄道などの区間（kind:'rail'）を地図に描く線。範囲の外の側（出発地、逆向きなら行き先）にいちばん近い駅から、
- * 範囲の中の駅まで、線路の上をたどっていちばん短い道。出発地からその駅までは直線でつなぐ（区間の向きの順に返す）。
- * 次のときは null（呼び出し側は、いままでどおり直線で描く）：
+ * 範囲の中の駅まで、線路の上をたどっていちばん短い道（rail）と、出発地からその駅までの2点（access）に分けて返す。
+ * 次のときは null（呼び出し側は、いままでどおり1本の直線で描く）：
  *  - 出発地（行き先）と範囲の中の駅の直線距離が RAIL_MAX_M（150km）を超える
  *  - 範囲の中の駅か、出発地の近くの駅に、線路の形が無い（新幹線は入れていない）
  *  - 線路がつながっていない／出発地にいちばん近い駅が、範囲の中の駅そのもの（たどる線路が無い）
  * 「いちばん近い駅」は、線路の形がある駅のうちでいちばん近い駅（近い順に NEAR_TRY 駅まで見る）。
  */
-export function railLegShape(net: RailNet, stations: Station[], leg: Extract<Leg, { kind: 'rail' }>): [number, number][] | null {
+export function railLegShape(net: RailNet, stations: Station[], leg: Extract<Leg, { kind: 'rail' }>): RailLegShape | null {
   const far = leg.stationEnd === 'to' ? leg.from : leg.to
   const st = leg.stationEnd === 'to' ? leg.to : leg.from
   if (distanceM(far.lat, far.lon, st.lat, st.lon) > RAIL_MAX_M) return null
@@ -195,14 +205,24 @@ export function railLegShape(net: RailNet, stations: Station[], leg: Extract<Leg
     .sort((x, y) => x.m - y.m)
     .slice(0, NEAR_TRY)
   let start: number[] = []
+  let nearSt: Station | null = null
   for (const { s } of near) {
     start = nodesNear(net, s.lat, s.lon)
-    if (start.length > 0) break
+    if (start.length > 0) {
+      nearSt = s
+      break
+    }
   }
   // 出発地にいちばん近い駅が、範囲の中の駅そのもの（たどる線路が無い）
-  if (start.length === 0 || start.some((n) => goal.includes(n))) return null
+  if (!nearSt || start.some((n) => goal.includes(n))) return null
   const path = shortest(net, start, goal)
   if (!path || path.length < 2) return null
-  const pts: [number, number][] = [[far.lat, far.lon], ...path, [st.lat, st.lon]]
-  return leg.stationEnd === 'to' ? pts : pts.reverse()
+  // 線路の線は、最寄り駅の位置から範囲の中の駅の位置まで（駅の位置は、路線ごとの位置をまとめた1点。線路の端とは少しずれる）
+  const rail: [number, number][] = [[nearSt.lat, nearSt.lon], ...path, [st.lat, st.lon]]
+  const access: [number, number][] = [
+    [far.lat, far.lon],
+    [nearSt.lat, nearSt.lon],
+  ]
+  const station = `${nearSt.name}駅`
+  return leg.stationEnd === 'to' ? { station, access, rail } : { station, access: access.reverse(), rail: rail.reverse() }
 }

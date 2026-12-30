@@ -1277,7 +1277,7 @@ a.link-a:hover { background: var(--green-tint); }
   top: 10px;
   z-index: 500;
   display: flex;
-  gap: 10px;
+  gap: 8px;
   padding: 6px 10px;
   background: rgba(255, 255, 255, 0.95);
   border-radius: 999px;
@@ -1304,12 +1304,28 @@ a.link-a:hover { background: var(--green-tint); }
   pointer-events: none;
 }
 .map-road-note[hidden] { display: none; }
-.map-legend span { display: inline-flex; align-items: center; gap: 5px; }
-.map-legend .lg { display: inline-block; width: 22px; height: 0; border-top: 5px solid; border-radius: 3px; }
+.map-legend span { display: inline-flex; align-items: center; gap: 4px; }
+/* 見本は、絵柄（点・しま模様）が分かる長さにする（長くしたぶん、項目のあいだを少し詰めた）。
+   線の見た目は地図（check.ts の WALK_LINE・RAIL_LINE）とそろえる */
+.map-legend .lg { display: inline-block; width: 28px; height: 0; border-top: 5px solid; border-radius: 3px; }
 .map-legend .lg-bus { border-color: #4a80e0; }
 .map-legend .lg-flex { border-top-style: dashed; border-color: #d2437f; }
-.map-legend .lg-walk { border-top-style: dotted; border-color: #4f6656; }
-.map-legend .lg-rail { border-top-style: dotted; border-color: #5b6b8c; }
+/* 歩く：丸い点（直径 5px）を並べる */
+.map-legend .lg-walk {
+  height: 5px;
+  border-top: 0;
+  border-radius: 0;
+  background: radial-gradient(circle closest-side, #4f6656 92%, transparent) 50% 50% / 9px 5px repeat-x;
+}
+/* 鉄道など：濃い灰色の線に、白い破線を重ねたしま模様 */
+.map-legend .lg-rail {
+  height: 7px;
+  border-top: 0;
+  border-radius: 3.5px;
+  background:
+    linear-gradient(90deg, transparent 3px, #fff 3px 11px, transparent 11px) 0 50% / 14px 3px repeat-x,
+    #3a4353;
+}
 /* 経路の番号つきの印（Leaflet） */
 .jr-pin span {
   display: grid;

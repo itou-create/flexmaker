@@ -32,7 +32,7 @@ import {
   type TStop,
 } from './transit/timetable.ts'
 import { rideFromStation, searchNextDays, viaStationNextDays, type Journey, type Leg, type Pt, type Station, type StationResult } from './transit/router.ts'
-import { buildRailNet, railLegShape, type RailNet } from './transit/railPath.ts'
+import { buildRailNet, railLegShape, type RailLegShape, type RailNet } from './transit/railPath.ts'
 import { journeysHtml, noResultHtml, stationJourneyHtml, type StationArriveView } from './transit/journeyView.ts'
 import {
   ODPT_TOP_URL,
@@ -195,8 +195,8 @@ function loadRailNet(): Promise<RailNet | null> {
   }
   return railNetCache
 }
-/** 鉄道などの区間（kind:'rail'）を、線路の形に沿って描くときの線。無ければ直線（legPts） */
-const railShapes = new WeakMap<Leg, [number, number][]>()
+/** 鉄道などの区間（kind:'rail'）を、線路の形に沿って描くときの線（出発地〜最寄り駅と、最寄り駅〜範囲の中の駅）。無ければ1本の直線（legPts） */
+const railShapes = new WeakMap<Leg, RailLegShape>()
 /** 駅と線路のデータの出典（stations.json・rail-lines.json の source と同じ内容。出典欄はデータを読む前から出すのでここにも持つ） */
 const STATIONS_SOURCE = {
   name: '国土数値情報（鉄道データ）2025年度版',
@@ -416,20 +416,40 @@ function renderGoogleMap(): void {
   // デマンド交通の線を道路に沿わせて描いたか（地図のそばの注意書きを出すかどうか）
   let roadDrawn = false
   if (j) {
-    for (const leg of j.legs) {
-      const st = legStyle(leg)
-      let path = legPts(leg).map(([lat, lng]) => ({ lat, lng }))
-      // デマンド交通と徒歩（100m 以上）は、まず直線で描き、道順の形が届いたら道路に沿った線に差し替える
-      const mode = roadModeOf(leg)
-      if (mode) {
-        const road = roadPathFor(path[0], path[path.length - 1], mode)
+    for (const part of mapParts(j)) {
+      let path = part.pts.map(([lat, lng]) => ({ lat, lng }))
+      // デマンド交通と歩く線（100m 以上）は、まず直線で描き、道順の形が届いたら道路に沿った線に差し替える
+      if (part.road) {
+        const road = roadPathFor(path[0], path[path.length - 1], part.road)
         if (road) {
           path = road
-          if (mode === 'DRIVING') roadDrawn = true
+          if (part.road === 'DRIVING') roadDrawn = true
         }
       }
-      if (leg.kind === 'rail') {
-        // 範囲の外の区間（時刻は調べていない）は点線
+      if (part.kind === 'rail') {
+        // 鉄道など（時刻は調べていない）は、濃い灰色の実線に白い破線を重ねた、しま模様
+        gLines.push(new g.maps.Polyline({ map: gmap, path, clickable: false, strokeColor: RAIL_LINE.color, strokeWeight: RAIL_LINE.weight, strokeOpacity: 1, zIndex: 6 }))
+        gLines.push(
+          new g.maps.Polyline({
+            map: gmap,
+            path,
+            clickable: false,
+            strokeOpacity: 0,
+            zIndex: 7,
+            icons: [
+              {
+                // 白い破線：長さ RAIL_LINE.dash（端の丸みを含む）・太さ RAIL_LINE.white を、RAIL_LINE.dash + RAIL_LINE.gap おきに
+                icon: { path: 'M 0,-1 0,1', strokeOpacity: 1, strokeColor: '#ffffff', strokeWeight: RAIL_LINE.white, scale: (RAIL_LINE.dash - RAIL_LINE.white) / 2 },
+                offset: '0',
+                repeat: `${RAIL_LINE.dash + RAIL_LINE.gap}px`,
+              },
+            ],
+          }),
+        )
+        continue
+      }
+      if (part.kind === 'walk') {
+        // 歩く線は、丸い点を並べる（鉄道などの線より細く見える大きさ）
         gLines.push(
           new g.maps.Polyline({
             map: gmap,
@@ -437,25 +457,18 @@ function renderGoogleMap(): void {
             clickable: false,
             strokeOpacity: 0,
             zIndex: 6,
-            icons: [{ icon: { path: 'M 0,-1 0,1', strokeOpacity: 1, strokeColor: st.color, strokeWeight: st.weight, scale: 3 }, offset: '0', repeat: '16px' }],
+            icons: [
+              {
+                icon: { path: g.maps.SymbolPath.CIRCLE, scale: WALK_LINE.dot / 2, fillColor: WALK_LINE.color, fillOpacity: 1, strokeColor: '#fff', strokeWeight: 1 },
+                offset: '0',
+                repeat: `${WALK_LINE.step}px`,
+              },
+            ],
           }),
         )
         continue
       }
-      if (leg.kind === 'walk') {
-        // 徒歩は点々（丸を並べる）。点線の icon は細くて見えないことがあるので丸にする
-        gLines.push(
-          new g.maps.Polyline({
-            map: gmap,
-            path,
-            clickable: false,
-            strokeOpacity: 0,
-            zIndex: 6,
-            icons: [{ icon: { path: g.maps.SymbolPath.CIRCLE, scale: 3, fillColor: st.color, fillOpacity: 1, strokeColor: '#fff', strokeWeight: 1 }, offset: '0', repeat: '12px' }],
-          }),
-        )
-        continue
-      }
+      const st = lineStyle(part)
       // 縁取り（白）→ 本体（路線色）の2本重ね。薄い路線色でも地図から浮く
       gLines.push(new g.maps.Polyline({ map: gmap, path, clickable: false, strokeColor: '#ffffff', strokeWeight: st.weight + 6, strokeOpacity: 0.9, zIndex: 4 }))
       gLines.push(new g.maps.Polyline({ map: gmap, path, clickable: false, strokeColor: '#1f2a24', strokeWeight: st.weight + 3, strokeOpacity: 0.55, zIndex: 5 }))
@@ -520,11 +533,15 @@ function roadPathFor(a: RoadPt, b: RoadPt, mode: RoadMode): RoadPt[] | null {
     roadWatched.add(p)
     void p.then((road) => {
       if (!road || !gmap) return
+      // いま描いている線（出発地〜最寄り駅の線も含む）に、この2点の線がまだあるときだけ描き直す
       const cur = journeys?.[selectedJourney] ?? stationResult?.journey
-      const still = cur?.legs.some((l) => {
-        if (roadModeOf(l) !== mode || l.kind === 'bus') return false
-        return l.from.lat === a.lat && l.from.lon === a.lng && l.to.lat === b.lat && l.to.lon === b.lng
-      })
+      const still =
+        !!cur &&
+        mapParts(cur).some((part) => {
+          if (part.road !== mode) return false
+          const [from, to] = [part.pts[0], part.pts[part.pts.length - 1]]
+          return from[0] === a.lat && from[1] === a.lng && to[0] === b.lat && to[1] === b.lng
+        })
       if (still) renderMap()
     })
   }
@@ -558,12 +575,56 @@ function journeyMarks(j: { legs: Leg[] }): { lat: number; lon: number; n: number
   return out
 }
 
-/** 経路の区間ごとの線の見た目（両エンジン共通）。徒歩＝点々の灰、デマンド＝破線の桃、バス＝路線色の実線、鉄道など（時刻不明）＝点線の青灰 */
-function legStyle(leg: Leg): { color: string; weight: number; dash: boolean } {
-  if (leg.kind === 'walk') return { color: '#4f6656', weight: 4, dash: true }
-  if (leg.kind === 'rail') return { color: '#5b6b8c', weight: 5, dash: true }
-  if (leg.kind === 'flex' || leg.kind === 'flexOpen') return { color: '#d2437f', weight: 6, dash: true }
-  return { color: readableRouteColor(leg.pattern.color), weight: 7, dash: false }
+/**
+ * 地図に描く線1本。区間（Leg）1つが1本になる。鉄道などの区間だけは、線路の形があるとき
+ * 「出発地〜最寄り駅」（歩く線）と「最寄り駅〜範囲の中の駅」（鉄道などの線）の2本になる。
+ */
+interface MapPart {
+  /** 線の見た目。walk＝歩く（徒歩の区間と、出発地〜最寄り駅。駅への行き方は調べていない）／rail＝鉄道など／flex＝デマンド交通／bus＝路線バス */
+  kind: 'walk' | 'rail' | 'flex' | 'bus'
+  pts: [number, number][]
+  /** 道路に沿わせるときの道順の種類（Google マップのときだけ使う）。沿わせない線（路線バス・鉄道など・100m 未満の歩く線）は null */
+  road: RoadMode | null
+  /** 路線バスの路線色 */
+  color?: string
+}
+
+function mapParts(j: { legs: Leg[] }): MapPart[] {
+  const out: MapPart[] = []
+  for (const leg of j.legs) {
+    if (leg.kind === 'bus') {
+      out.push({ kind: 'bus', pts: legPts(leg), road: null, color: readableRouteColor(leg.pattern.color) })
+      continue
+    }
+    if (leg.kind === 'rail') {
+      const shape = railShapes.get(leg)
+      if (!shape) {
+        // 線路の形が無い（150km を超えるなど）：いままでどおり1本の直線
+        out.push({ kind: 'rail', pts: legPts(leg), road: null })
+        continue
+      }
+      const [a, b] = [shape.access[0], shape.access[shape.access.length - 1]]
+      const access: MapPart = { kind: 'walk', pts: shape.access, road: distanceM(a[0], a[1], b[0], b[1]) >= ROAD_MIN_WALK_M ? 'WALKING' : null }
+      const rail: MapPart = { kind: 'rail', pts: shape.rail, road: null }
+      out.push(...(leg.stationEnd === 'to' ? [access, rail] : [rail, access]))
+      continue
+    }
+    out.push({ kind: leg.kind === 'walk' ? 'walk' : 'flex', pts: legPts(leg), road: roadModeOf(leg) })
+  }
+  return out
+}
+
+// 線の見た目（Google マップ・地理院地図・凡例でそろえる。凡例は styles.css の .map-legend .lg-*）。
+// 歩く＝丸い点を並べた線／鉄道など＝濃い灰色の実線に白い破線を重ねた、しま模様／デマンド＝桃色の破線／路線バス＝路線色の実線
+/** 歩く線：直径 dot の丸い点を、step おきに */
+const WALK_LINE = { color: '#4f6656', dot: 5, step: 11 }
+/** 鉄道などの線：太さ weight の実線の上に、太さ white・長さ dash の白い破線を、gap あけて重ねる */
+const RAIL_LINE = { color: '#3a4353', weight: 7, white: 3, dash: 9, gap: 7 }
+
+/** デマンド交通と路線バスの線の見た目（両エンジン共通） */
+function lineStyle(part: MapPart): { color: string; weight: number; dash: boolean } {
+  if (part.kind === 'flex') return { color: '#d2437f', weight: 6, dash: true }
+  return { color: part.color ?? '#4a80e0', weight: 7, dash: false }
 }
 
 /** 路線色が薄すぎる（白地図で読めない）ときは少し濃くする */
@@ -585,9 +646,12 @@ function readableRouteColor(hex: string | undefined): string {
 /** 区間を地図に描くための [緯度, 経度] の列。バスは shapes があれば道路に沿う。鉄道などは線路の形があれば線路に沿う */
 function legPts(leg: Leg): [number, number][] {
   if (leg.kind === 'bus') return legPath(tt!, leg.pattern, leg.trip, leg.fromIdx, leg.toIdx)
-  // 鉄道などは、線路の形があればそれに沿う（Google マップでも地理院地図でも同じ線。Google の経路の取得は使わない）
-  const rail = leg.kind === 'rail' ? railShapes.get(leg) : undefined
-  if (rail) return rail
+  // 鉄道などは、線路の形があれば「出発地〜最寄り駅」と「最寄り駅〜範囲の中の駅（線路に沿う）」をつないだ列
+  // （地図に寄せる範囲に使う。描くときは mapParts で2本に分ける）
+  if (leg.kind === 'rail') {
+    const shape = railShapes.get(leg)
+    if (shape) return leg.stationEnd === 'to' ? [...shape.access, ...shape.rail.slice(1)] : [...shape.rail, ...shape.access.slice(1)]
+  }
   return [
     [leg.from.lat, leg.from.lon],
     [leg.to.lat, leg.to.lon],
@@ -651,20 +715,32 @@ function renderLeafletMap(): void {
   }
   const j = journeys?.[selectedJourney] ?? stationResult?.journey
   if (j) {
-    for (const leg of j.legs) {
-      const st = legStyle(leg)
-      const path = legPts(leg) as L.LatLngExpression[]
-      if (leg.kind === 'rail') {
-        // 範囲の外の区間（時刻は調べていない）は点線
-        lLines.push(L.polyline(path, { color: '#fff', weight: st.weight + 4, opacity: 0.9, dashArray: '3 12', lineCap: 'round' }).addTo(lmap))
-        lLines.push(L.polyline(path, { color: st.color, weight: st.weight, opacity: 1, dashArray: '3 12', lineCap: 'round' }).addTo(lmap))
+    for (const part of mapParts(j)) {
+      const path = part.pts as L.LatLngExpression[]
+      if (part.kind === 'rail') {
+        // 鉄道など（時刻は調べていない）は、濃い灰色の実線に白い破線を重ねた、しま模様
+        lLines.push(L.polyline(path, { color: RAIL_LINE.color, weight: RAIL_LINE.weight, opacity: 1, lineCap: 'round', lineJoin: 'round' }).addTo(lmap))
+        lLines.push(
+          L.polyline(path, {
+            color: '#fff',
+            weight: RAIL_LINE.white,
+            opacity: 1,
+            // 端を丸くするぶん（太さと同じ長さ）を引いておく
+            dashArray: `${RAIL_LINE.dash - RAIL_LINE.white} ${RAIL_LINE.gap + RAIL_LINE.white}`,
+            lineCap: 'round',
+            lineJoin: 'round',
+          }).addTo(lmap),
+        )
         continue
       }
-      if (leg.kind === 'walk') {
-        lLines.push(L.polyline(path, { color: '#fff', weight: st.weight + 4, opacity: 0.9, dashArray: '1 10', lineCap: 'round' }).addTo(lmap))
-        lLines.push(L.polyline(path, { color: st.color, weight: st.weight, opacity: 1, dashArray: '1 10', lineCap: 'round' }).addTo(lmap))
+      if (part.kind === 'walk') {
+        // 歩く線は、丸い点を並べる（長さ 0.1 の破線の端を丸くして点にする）。白いふちを下に重ねる
+        const dots = `0.1 ${WALK_LINE.step - 0.1}`
+        lLines.push(L.polyline(path, { color: '#fff', weight: WALK_LINE.dot + 2, opacity: 1, dashArray: dots, lineCap: 'round' }).addTo(lmap))
+        lLines.push(L.polyline(path, { color: WALK_LINE.color, weight: WALK_LINE.dot, opacity: 1, dashArray: dots, lineCap: 'round' }).addTo(lmap))
         continue
       }
+      const st = lineStyle(part)
       // 縁取り（白）→ 影（濃灰）→ 本体（路線色）
       lLines.push(L.polyline(path, { color: '#fff', weight: st.weight + 6, opacity: 0.9, lineCap: 'round', lineJoin: 'round' }).addTo(lmap))
       lLines.push(L.polyline(path, { color: '#1f2a24', weight: st.weight + 3, opacity: 0.55, lineCap: 'round', lineJoin: 'round' }).addTo(lmap))
@@ -1123,8 +1199,8 @@ function searchCard(): string {
       const mapDate = ymdDash(sr.date) === ymdDash(new Date()) ? undefined : dateLabel(sr.date)
       // 鉄道などの線を線路の形に沿って描いたときは、鉄道の行に「線は線路の目安です」と書く
       const railLeg = sr.journey.legs.find((l) => l.kind === 'rail')
-      const railShape = !!railLeg && railShapes.has(railLeg)
-      result = `<div class="jr-list">${stationJourneyHtml(sr.journey, { dateText, arrive, mapDate, railShape })}</div>
+      const railNear = railLeg ? railShapes.get(railLeg)?.station : undefined
+      result = `<div class="jr-list">${stationJourneyHtml(sr.journey, { dateText, arrive, mapDate, railNear })}</div>
         ${pastNote}
         <p class="check-small">範囲の外の区間の時刻は、鉄道会社などの案内でご確認ください。デマンド交通の所要時間は目安です（迎えの時間を約5分、走る速さを約25km/hとして見積もり）。</p>`
     } else if (journeys && journeys.length > 0) {
