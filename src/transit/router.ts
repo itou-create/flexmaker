@@ -37,6 +37,8 @@ export type Leg =
   | { kind: 'walk'; from: Pt; to: Pt; sec: number; m: number }
   | { kind: 'bus'; pattern: TPattern; trip: TTrip; fromIdx: number; toIdx: number; dep: number; arr: number }
   | { kind: 'flex'; flex: TFlex; from: Pt; to: Pt; dep: number; arr: number; fromZone: boolean; toZone: boolean; booking?: ViewBooking }
+  /** 範囲の外の区間（鉄道など）。時刻表に無いので時刻は持たない。stationEnd はどちらの端が駅か */
+  | { kind: 'rail'; from: Pt; to: Pt; stationEnd: 'from' | 'to' }
 
 export interface Journey {
   legs: Leg[]
@@ -249,7 +251,7 @@ export function search(tt: Timetable, origin: Pt, dest: Pt, opts: SearchOptions)
     if (rides === 0) return
     // 家を出る時刻：最初の乗り物の出発から、そこまでの徒歩を引く
     const first = legs.findIndex((l) => l.kind !== 'walk')
-    const firstRide = legs[first] as Exclude<Leg, { kind: 'walk' }>
+    const firstRide = legs[first] as Exclude<Leg, { kind: 'walk' | 'rail' }>
     const dep = firstRide.dep - (first > 0 ? (legs[0] as { sec: number }).sec : 0)
     const walkM = legs.reduce((a, l) => a + (l.kind === 'walk' ? l.m : 0), 0)
     candidates.push({ legs, dep, arr, rides, walkM })
@@ -390,4 +392,113 @@ export function searchNextDays(tt: Timetable, origin: Pt, dest: Pt, opts: Search
     if (js.length > 0) return { journeys: js, date: d, shifted: true }
   }
   return { journeys: [], date: opts.date, shifted: false }
+}
+
+// ── 範囲の外からの案内（駅から先）2026-12-30 ─────────────────────────────
+// 出発地がデマンド交通の範囲の外で、間をつなぐ時刻表が公開データに無いとき（例：三春町 → 田村市船引）、
+// 「範囲の中の駅まで来れば、そこからデマンド交通で行ける」ことだけを案内する。
+// 範囲の外の区間（鉄道など）の時刻は調べない・作らない（kind:'rail' に時刻は無い）。
+
+/** 駅（国土数値情報の鉄道データから駅名と座標だけ。public/data/stations.json） */
+export interface Station {
+  name: string
+  lat: number
+  lon: number
+}
+
+/** 駅と行き先（出発地）がこの距離以内なら、デマンド交通ではなく徒歩と案内する */
+export const STATION_WALK_M = 500
+
+export interface StationJourney {
+  /** 'in'：出発地が範囲の外で「◯◯駅まで来れば、行けます」。'out'：行き先が範囲の外で「◯◯駅までは、行けます」 */
+  dir: 'in' | 'out'
+  station: Station
+  /** 範囲の外の区間は kind:'rail'。範囲の中はデマンド交通（kind:'flex'）か徒歩（kind:'walk'） */
+  legs: Leg[]
+}
+
+/**
+ * 通常の検索で1件も見つからなかったときの、途中までの案内。
+ *  a. 出発地が範囲の外・行き先が降車区域の中：そのエリアの乗車区域の中にある駅のうち、行き先にいちばん近い駅から、デマンド交通で行き先まで
+ *  b. 出発地が乗車区域の中・行き先が範囲の外：そのエリアの降車区域の中にある駅のうち、出発地にいちばん近い駅まで、デマンド交通で
+ * 駅と行き先（出発地）が STATION_WALK_M 以内なら徒歩。運行日・時間帯・予約の締切は search() と同じ判定。
+ * 範囲の中に駅が無ければ null（「見つかりませんでした」のまま）。
+ */
+export function viaStation(tt: Timetable, origin: Pt, dest: Pt, stations: Station[], opts: SearchOptions): StationJourney | null {
+  const now = opts.now ?? new Date()
+  const ymd = ymdOf(opts.date)
+  const dow = dowOf(opts.date)
+  const inZones = (p: { lat: number; lon: number }, zones: Rings[]): boolean => zones.some((z) => insideRings(p.lat, p.lon, z))
+  const nearestTo = (list: Station[], p: Pt): Station | null => {
+    let best: Station | null = null
+    let bm = Infinity
+    for (const s of list) {
+      const m = distanceM(s.lat, s.lon, p.lat, p.lon)
+      if (m < bm) {
+        bm = m
+        best = s
+      }
+    }
+    return best
+  }
+  const stPt = (s: Station): Pt => ({ lat: s.lat, lon: s.lon, name: `${s.name}駅` })
+  const walk = (from: Pt, to: Pt): Leg => {
+    const m = distanceM(from.lat, from.lon, to.lat, to.lon)
+    return { kind: 'walk', from, to, sec: walkSec(m), m }
+  }
+  /** 運行日・時間帯・予約の締切を当てはめた from→to のデマンド区間（乗れなければ null） */
+  const flexLeg = (f: TFlex, from: Pt, to: Pt, fromZone: boolean, toZone: boolean): Leg | null => {
+    if (!calendarRuns(f.calendar, ymd, dow)) return null
+    for (const w of f.windows) {
+      const rule = w.booking ?? f.booking
+      const pickup = applyBooking(Math.max(opts.depSec, w.start), rule, opts.date, now)
+      if (pickup === null || pickup > w.end) continue
+      const arr = pickup + FLEX_BOARD_SEC + flexRideSec(distanceM(from.lat, from.lon, to.lat, to.lon))
+      if (arr > w.end) continue
+      return { kind: 'flex', flex: f, from, to, dep: pickup, arr, fromZone, toZone, booking: rule }
+    }
+    return null
+  }
+
+  for (const f of tt.flex) {
+    const originIn = inZones(origin, f.pickupZones)
+    const destIn = inZones(dest, f.dropZones)
+    if (destIn && !originIn) {
+      const st = nearestTo(stations.filter((s) => inZones(s, f.pickupZones)), dest)
+      if (!st) continue
+      const sp = stPt(st)
+      const rail: Leg = { kind: 'rail', from: origin, to: sp, stationEnd: 'to' }
+      if (distanceM(sp.lat, sp.lon, dest.lat, dest.lon) <= STATION_WALK_M) return { dir: 'in', station: st, legs: [rail, walk(sp, dest)] }
+      const leg = flexLeg(f, sp, dest, false, true)
+      if (leg) return { dir: 'in', station: st, legs: [rail, leg] }
+    } else if (originIn && !destIn) {
+      const st = nearestTo(stations.filter((s) => inZones(s, f.dropZones)), origin)
+      if (!st) continue
+      const sp = stPt(st)
+      const rail: Leg = { kind: 'rail', from: sp, to: dest, stationEnd: 'from' }
+      if (distanceM(origin.lat, origin.lon, sp.lat, sp.lon) <= STATION_WALK_M) return { dir: 'out', station: st, legs: [walk(origin, sp), rail] }
+      const leg = flexLeg(f, origin, sp, true, false)
+      if (leg) return { dir: 'out', station: st, legs: [leg, rail] }
+    }
+  }
+  return null
+}
+
+export interface StationResult {
+  journey: StationJourney
+  date: Date
+  shifted: boolean
+}
+
+/** viaStation を指定日で試し、無ければ翌日以降（最大 days 日）を朝から試す（searchNextDays と同じ考え方） */
+export function viaStationNextDays(tt: Timetable, origin: Pt, dest: Pt, stations: Station[], opts: SearchOptions, days = 7): StationResult | null {
+  const first = viaStation(tt, origin, dest, stations, opts)
+  if (first) return { journey: first, date: opts.date, shifted: false }
+  for (let i = 1; i <= days; i++) {
+    const d = new Date(opts.date)
+    d.setDate(d.getDate() + i)
+    const j = viaStation(tt, origin, dest, stations, { ...opts, date: d, depSec: 5 * 3600 })
+    if (j) return { journey: j, date: d, shifted: true }
+  }
+  return null
 }

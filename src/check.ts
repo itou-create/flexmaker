@@ -27,8 +27,8 @@ import {
   type Timetable,
   type TStop,
 } from './transit/timetable.ts'
-import { searchNextDays, type Journey, type Leg, type Pt } from './transit/router.ts'
-import { journeysHtml, noResultHtml } from './transit/journeyView.ts'
+import { searchNextDays, viaStationNextDays, type Journey, type Leg, type Pt, type Station, type StationResult } from './transit/router.ts'
+import { journeysHtml, noResultHtml, stationJourneyHtml } from './transit/journeyView.ts'
 import {
   ODPT_TOP_URL,
   REPO_TOP_URL,
@@ -108,6 +108,7 @@ app.innerHTML = `
         <span><i class="lg lg-bus"></i>バス</span>
         <span><i class="lg lg-flex"></i>デマンド</span>
         <span><i class="lg lg-walk"></i>歩く</span>
+        <span><i class="lg lg-rail"></i>鉄道など</span>
       </div>
     </div>
     <div id="check-panel" class="check-panel"></div>
@@ -140,6 +141,30 @@ let journeys: Journey[] | null = null
 let shiftedDate: Date | null = null
 /** 見つからなかったときの理由（出発地・行き先が乗り場から遠いなど） */
 let noResultHint = ''
+/** 通常の検索で見つからなかったとき、範囲の中の駅から先（または駅まで）の途中までの案内 */
+let stationResult: StationResult | null = null
+/**
+ * 駅の位置（同梱 public/data/stations.json。scripts/build-stations.mjs が国土数値情報の鉄道データから作る）。
+ * 通常の検索で見つからなかったときにだけ読む
+ */
+let stationsCache: Promise<Station[]> | null = null
+function loadStations(): Promise<Station[]> {
+  if (!stationsCache) {
+    stationsCache = fetch('./data/stations.json')
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((j: { stations?: [string, number, number][] }) => (j.stations ?? []).map(([name, lat, lon]) => ({ name, lat, lon })))
+      .catch(() => [])
+  }
+  return stationsCache
+}
+/** 駅データの出典（stations.json の source と同じ内容。出典欄は駅データを読む前から出すのでここにも持つ） */
+const STATIONS_SOURCE = {
+  name: '国土数値情報（鉄道データ）2025年度版',
+  provider: '国土交通省',
+  url: 'https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2025.html',
+  license: 'CC BY 4.0',
+  licenseUrl: 'https://creativecommons.org/licenses/by/4.0/deed.ja',
+}
 /** 歩ける距離の目安（m）。出発地→乗り場、停留所→行き先 */
 const ACCESS_M = 1500
 let searching = false
@@ -346,11 +371,25 @@ function renderGoogleMap(): void {
       }),
     )
   }
-  const j = journeys?.[selectedJourney]
+  const j = journeys?.[selectedJourney] ?? stationResult?.journey
   if (j) {
     for (const leg of j.legs) {
       const st = legStyle(leg)
       const path = legPts(leg).map(([lat, lng]) => ({ lat, lng }))
+      if (leg.kind === 'rail') {
+        // 範囲の外の区間（時刻は調べていない）は点線
+        gLines.push(
+          new g.maps.Polyline({
+            map: gmap,
+            path,
+            clickable: false,
+            strokeOpacity: 0,
+            zIndex: 6,
+            icons: [{ icon: { path: 'M 0,-1 0,1', strokeOpacity: 1, strokeColor: st.color, strokeWeight: st.weight, scale: 3 }, offset: '0', repeat: '16px' }],
+          }),
+        )
+        continue
+      }
       if (leg.kind === 'walk') {
         // 徒歩は点々（丸を並べる）。点線の icon は細くて見えないことがあるので丸にする
         gLines.push(
@@ -402,11 +441,19 @@ function renderGoogleMap(): void {
 }
 
 /** 経路の乗る場所・降りる場所（番号つきの印）。徒歩区間の端は乗り物の端と重なるので乗り物側だけ */
-function journeyMarks(j: Journey): { lat: number; lon: number; n: number; title: string; color: string }[] {
+function journeyMarks(j: { legs: Leg[] }): { lat: number; lon: number; n: number; title: string; color: string }[] {
   const out: { lat: number; lon: number; n: number; title: string; color: string }[] = []
   let n = 1
-  for (const leg of j.legs) {
-    if (leg.kind === 'walk') continue
+  j.legs.forEach((leg, i) => {
+    if (leg.kind === 'walk') return
+    if (leg.kind === 'rail') {
+      // 範囲の外の区間は駅の側にだけ印。隣がデマンド交通なら、その乗る／降りる印と重なるので付けない
+      const neighbor = leg.stationEnd === 'to' ? j.legs[i + 1] : j.legs[i - 1]
+      if (neighbor && neighbor.kind !== 'walk') return
+      const st = leg.stationEnd === 'to' ? leg.to : leg.from
+      out.push({ lat: st.lat, lon: st.lon, n: n++, title: st.name ?? '駅', color: '#5b6b8c' })
+      return
+    }
     const pts = legPts(leg)
     const color = leg.kind === 'bus' ? '#4a80e0' : '#b0416f'
     const [fromName, toName] =
@@ -416,13 +463,14 @@ function journeyMarks(j: Journey): { lat: number; lon: number; n: number; title:
     out.push({ lat: pts[0][0], lon: pts[0][1], n: n++, title: `${fromName}で乗る`, color })
     const last = pts[pts.length - 1]
     out.push({ lat: last[0], lon: last[1], n: n++, title: `${toName}で降りる`, color })
-  }
+  })
   return out
 }
 
-/** 経路の区間ごとの線の見た目（両エンジン共通）。徒歩＝点々の灰、デマンド＝破線の桃、バス＝路線色の実線 */
+/** 経路の区間ごとの線の見た目（両エンジン共通）。徒歩＝点々の灰、デマンド＝破線の桃、バス＝路線色の実線、鉄道など（時刻不明）＝点線の青灰 */
 function legStyle(leg: Leg): { color: string; weight: number; dash: boolean } {
   if (leg.kind === 'walk') return { color: '#4f6656', weight: 4, dash: true }
+  if (leg.kind === 'rail') return { color: '#5b6b8c', weight: 5, dash: true }
   if (leg.kind === 'flex') return { color: '#d2437f', weight: 6, dash: true }
   return { color: readableRouteColor(leg.pattern.color), weight: 7, dash: false }
 }
@@ -507,11 +555,17 @@ function renderLeafletMap(): void {
       .addTo(lmap)
     lLines.push(d as unknown as L.Polyline)
   }
-  const j = journeys?.[selectedJourney]
+  const j = journeys?.[selectedJourney] ?? stationResult?.journey
   if (j) {
     for (const leg of j.legs) {
       const st = legStyle(leg)
       const path = legPts(leg) as L.LatLngExpression[]
+      if (leg.kind === 'rail') {
+        // 範囲の外の区間（時刻は調べていない）は点線
+        lLines.push(L.polyline(path, { color: '#fff', weight: st.weight + 4, opacity: 0.9, dashArray: '3 12', lineCap: 'round' }).addTo(lmap))
+        lLines.push(L.polyline(path, { color: st.color, weight: st.weight, opacity: 1, dashArray: '3 12', lineCap: 'round' }).addTo(lmap))
+        continue
+      }
       if (leg.kind === 'walk') {
         lLines.push(L.polyline(path, { color: '#fff', weight: st.weight + 4, opacity: 0.9, dashArray: '1 10', lineCap: 'round' }).addTo(lmap))
         lLines.push(L.polyline(path, { color: st.color, weight: st.weight, opacity: 1, dashArray: '1 10', lineCap: 'round' }).addTo(lmap))
@@ -705,11 +759,17 @@ async function runSearch(): Promise<void> {
   journeys = res.journeys
   shiftedDate = res.shifted ? res.date : null
   noResultHint = journeys.length === 0 ? whyNoResult(t) : ''
+  // 1件も無いときだけ、範囲の中の駅から先（駅まで）の途中までの案内を試す
+  stationResult = null
+  if (journeys.length === 0) {
+    const stations = await loadStations()
+    stationResult = viaStationNextDays(t, { ...picked, name: '乗りたい場所' }, dest, stations, { date, depSec: h * 3600 + mi * 60, accessM: ACCESS_M })
+  }
   selectedJourney = 0
   searching = false
   renderPanel()
   renderMap()
-  const j = journeys[0]
+  const j = journeys[0] ?? stationResult?.journey
   if (j) {
     fitPts(j.legs.flatMap(legPts))
     // スマホでは地図が上に固定されているので、結果の先頭（地図のすぐ下）まで戻して経路を見せる
@@ -872,10 +932,19 @@ function searchCard(): string {
   const tomorrowBtn = `<button type="button" class="jr-mini" data-act="when-tomorrow">あすの朝 8:00 で調べる</button>`
   let result = ''
   if (dest) {
+    const [sy, sm, sd] = when.date.split('-').map(Number)
+    const asked = new Date(sy, sm - 1, sd)
     if (searching) result = `<p class="check-big">調べています…</p>`
-    else if (journeys && journeys.length > 0) {
-      const [sy, sm, sd] = when.date.split('-').map(Number)
-      const asked = new Date(sy, sm - 1, sd)
+    else if (journeys && journeys.length === 0 && stationResult) {
+      // 途中までの案内（範囲の外から／外へ）。全体の所要と到着時刻は出さない
+      const sr = stationResult
+      const dateText = sr.shifted
+        ? `${dateLabel(asked)} ${when.time} には行き方がありません。${dateLabel(sr.date)} の行き方です。`
+        : `${dateLabel(asked)} の行き方です。`
+      result = `<div class="jr-list">${stationJourneyHtml(sr.journey, dateText)}</div>
+        ${noResultHint}${pastNote}
+        <p class="check-small">範囲の外の区間の時刻は、鉄道会社などの案内でご確認ください。デマンド交通の所要時間は目安です（迎えの時間を約5分、走る速さを約25km/hとして見積もり）。</p>`
+    } else if (journeys && journeys.length > 0) {
       const shiftNote = shiftedDate
         ? `<p class="check-no"><b>${esc(dateLabel(asked))} ${esc(when.time)}</b> には行き方がありません。次に行けるのは <b>${esc(dateLabel(shiftedDate))}</b> です。</p>`
         : `<p class="check-small">${esc(dateLabel(asked))} の行き方です。</p>`
@@ -923,6 +992,12 @@ function fixedSourcesHtml(): string {
     .join('、')}／ ${sites.join('・')}から取得。時刻は変わることがあります。</p>${odptNote}`
 }
 
+/** 駅の位置の出典（国土数値情報の利用規約：出典と、加工したことを記載する） */
+function stationSourceHtml(): string {
+  const s = STATIONS_SOURCE
+  return `<p>駅の位置：「${esc(s.name)}」（<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.provider)} 国土数値情報ダウンロードサイト</a>、<a href="${esc(s.licenseUrl)}" target="_blank" rel="noopener">${esc(s.license)}</a>）を加工して作成（駅名と位置だけを抜き出したもの）。</p>`
+}
+
 function renderPanel(): void {
   const s = data.source
   const b = area.booking
@@ -951,11 +1026,13 @@ function renderPanel(): void {
       <p>このページは公式の案内ではありません。最新の運行・予約方法は ${esc(s.provider)} の案内でご確認ください。</p>
       <p>データ出典：${esc(s.provider)}「${esc(s.serviceName)}」（<a href="${esc(s.datasetUrl)}" target="_blank" rel="noopener">公共交通オープンデータセンター</a>、<a href="${esc(s.licenseUrl)}" target="_blank" rel="noopener">${esc(s.license)}</a>）／ ${esc(s.fetchedOn)} 取得</p>
       ${fixedSourcesHtml()}
+      ${stationSourceHtml()}
       ${contactLineHtml()}
     </footer>`
     : `<footer class="check-foot">
       <p>これは作成画面で入力中のデータのプレビューです。保存も公開もされていません。内容を直すときは、作成画面のタブに戻ってください。</p>
       ${fixedSourcesHtml()}
+      ${stationSourceHtml()}
       ${contactLineHtml()}
     </footer>`
 
@@ -1036,6 +1113,7 @@ function onSearchAction(btn: HTMLElement): void {
     case 'clear-dest':
       dest = null
       journeys = null
+      stationResult = null
       renderPanel()
       renderMap()
       break

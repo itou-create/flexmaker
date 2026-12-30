@@ -2,7 +2,7 @@
 // GTFS の項目名は出さない。高齢の方が読める大きさ・言い回しで。
 
 import type { ViewBooking } from '../gtfs/flexReader.ts'
-import type { Journey, Leg } from './router.ts'
+import type { Journey, Leg, StationJourney } from './router.ts'
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -67,6 +67,15 @@ function legHtml(leg: Leg): string {
       </div>
     </li>`
   }
+  if (leg.kind === 'rail') {
+    // 範囲の外の区間。時刻表に無いので時刻は書かない
+    const station = (leg.stationEnd === 'to' ? leg.to.name : leg.from.name) ?? '駅'
+    const text = leg.stationEnd === 'to' ? `${esc(station)}まで：鉄道などで` : `${esc(station)}から先：鉄道などで`
+    return `<li class="jr-leg jr-rail">
+      <span class="jr-ico" aria-hidden="true">🚆</span>
+      <div class="jr-body"><div class="jr-main">${text}</div><div class="jr-sub">（この区間の時刻は、このページでは調べていません）</div></div>
+    </li>`
+  }
   const f = leg.flex
   const fromName = leg.fromZone ? '乗りたい場所（区域の中）' : (leg.from.name ?? '乗り場')
   const toName = leg.toZone ? '行き先（区域の中）' : (leg.to.name ?? '降り場')
@@ -113,6 +122,24 @@ export function noResultHtml(info: {
   )
   if (info.failed && info.failed.length > 0) parts.push(`<p>${esc(info.failed.join('・'))} の時刻表は読み込めませんでした。</p>`)
   return parts.join('')
+}
+
+/**
+ * 途中までの案内（出発地が範囲の外 → 「◯◯駅まで来れば、行けます」／行き先が範囲の外 → 「◯◯駅までは、行けます」）。
+ * 時刻の分からない区間（鉄道など）があるので、全体の所要時間と到着時刻は出さない。
+ * 通常の検索で見つかった経路と見分けがつくよう、見出しの上に「途中までの案内」と書く。
+ */
+export function stationJourneyHtml(sj: StationJourney, dateText?: string): string {
+  const name = `${sj.station.name}駅`
+  const title = sj.dir === 'in' ? `${esc(name)}まで来れば、行けます` : `${esc(name)}までは、行けます`
+  return `<article class="jr jr-station">
+    <div class="jr-station-head">
+      <span class="jr-station-kicker">途中までの案内</span>
+      <div class="jr-times">${title}</div>
+      ${dateText ? `<div class="jr-meta">${esc(dateText)}</div>` : ''}
+    </div>
+    <ol class="jr-legs">${sj.legs.map(legHtml).join('')}</ol>
+  </article>`
 }
 
 /**

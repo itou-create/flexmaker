@@ -1214,6 +1214,14 @@ a.link-a:hover { background: var(--green-tint); }
 .jr-walk { --line-color: var(--line); }
 .jr-flex { --line-color: var(--pink); }
 .jr-bus { --line-color: var(--stop); }
+/* 範囲の外の区間（鉄道など。時刻は調べていない）と、途中までの案内のカード */
+.jr-rail { --line-color: #6b7f94; }
+.jr-station { border-style: dashed; border-color: #6b7f94; }
+.jr-station-head { padding: 12px 14px 4px; }
+.jr-station-kicker {
+  display: inline-block; font-size: 12px; font-weight: 700; color: #4b5c73; background: #e8eef5;
+  border-radius: 999px; padding: 2px 10px; margin-bottom: 6px;
+}
 .jr-ico { font-size: 22px; line-height: 1.2; }
 .jr-body { min-width: 0; font-size: 16px; }
 .jr-main b { font-size: 17px; font-variant-numeric: tabular-nums; margin-right: 6px; }
@@ -1263,6 +1271,7 @@ a.link-a:hover { background: var(--green-tint); }
 .map-legend .lg-bus { border-color: #4a80e0; }
 .map-legend .lg-flex { border-top-style: dashed; border-color: #d2437f; }
 .map-legend .lg-walk { border-top-style: dotted; border-color: #4f6656; }
+.map-legend .lg-rail { border-top-style: dotted; border-color: #5b6b8c; }
 /* 経路の番号つきの印（Leaflet） */
 .jr-pin span {
   display: grid;
