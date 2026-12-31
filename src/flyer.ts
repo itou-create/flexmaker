@@ -5,7 +5,9 @@
 //   - 同梱デモ（public/data/*.json）
 //   - #preview：作成画面が localStorage に置いた作りかけデータ
 //   - #shirataka：実例（白鷹町の見本データ。src/exampleEntry.ts）。見本であることを、紙のいちばん上に出す
-// 地図はタイルを使わず、区域の形を SVG で描く（印刷時にタイルの読み込み待ちで欠けるのを避ける）。
+// 地図は、国土地理院の地理院タイル（淡色地図）を下に敷き、区域と乗り場を SVG で重ねる。出典「地理院タイル」を地図の下に出す。
+// Google マップは使わない（Google のガイドラインでは、チラシなどの印刷物に Google マップを使えるのは、
+// 場所を示す小さな補助の地図に限られるため。2026-12-31）。
 // QR コードは外部サービス（api.qrserver.com）で画像化し、失敗したら URL の文字だけ残す。
 // ※自前の QR 生成に置き換えるのは今後の課題（CLAUDE.md）
 
@@ -15,8 +17,6 @@ import { loadPreview } from './preview'
 import { areaColor } from './areaColors'
 import { bookingText, contactLineHtml, daysText, windowsText } from './viewText'
 import { EXAMPLE_HASH, EXAMPLE_INFO_LABEL, EXAMPLE_INFO_URL, EXAMPLE_NOTICE, EXAMPLE_SERVICE, exampleView, openedAsExample } from './exampleEntry'
-import { getGoogleMapsKey } from './mapsKey'
-import { staticMapUrl } from './googleStatic'
 
 const PAGE_URL = 'https://itou-create.github.io/flexmaker/check.html'
 
@@ -98,19 +98,13 @@ function mapBlock(a: ViewArea, colorIndex: number): string {
     .map((st) => `<circle cx="${sx(st.lon)}" cy="${sy(st.lat)}" r="3.2" fill="#fff" stroke="${color}" stroke-width="1.8"/>`)
     .join('')
 
-  // Google マップのキーがこの端末にあれば、Google の静的地図を上に重ねる
-  // （読み込めなければ外れて、下の地理院タイルがそのまま見える）
-  const gkey = getGoogleMapsKey()
-  const gimg = gkey
-    ? `<img class="flyer-gimg" src="${staticMapUrl(a, colorIndex, W, H, gkey)}" alt="" onerror="this.remove()">`
-    : ''
-
+  // 地図は地理院タイルだけ（Google の地図は重ねない）。出典は、地図の枠のすぐ下に出す
+  // （枠の中に置くと、タイルの画像の下に隠れて見えない）
   return `<div class="flyer-tilemap" style="width:${W}px;height:${H}px" role="img" aria-label="運行範囲の地図">
     ${tiles.join('')}
     <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${zonePaths}${stopDots}</svg>
-    <span class="flyer-tilemap-credit">地図：国土地理院（地理院タイル）</span>
-    ${gimg}
-  </div>`
+  </div>
+  <p class="flyer-map-credit">地図の出典：地理院タイル（国土地理院）</p>`
 }
 
 function flyerHtml(a: ViewArea, i: number, data: DemoData): string {
