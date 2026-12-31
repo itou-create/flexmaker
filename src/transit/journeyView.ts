@@ -115,13 +115,25 @@ export interface StationViewOpts {
    * 渡したときだけ「線は目安です。…」と書く（線路の形が無く直線で描いたときは渡さない）
    */
   railNear?: string
+  /**
+   * 出発地（逆向きなら行き先）から railNear の駅までが、歩く距離ではない（直線で 2km を超える。railPath.ts の ACCESS_WALK_MAX_M）とき true。
+   * 「◯◯駅までは歩く道」と書かず、「車やバスなどで行く区間」と書く
+   */
+  railNearFar?: boolean
 }
 
 /**
  * 地図の線についての注意書き（鉄道の行に書く）。線は、出発地から最寄り駅までを「歩く」の線、その先を線路に沿った線で描く。
+ * 最寄り駅まで歩く距離ではないとき（far）は、「歩く道」と言わない（川内村の役場から神俣駅までは直線でも約13km。
+ * 地図の線も、歩く線ではなく細い灰色の直線にしてある）。
  * 駅への行き方も、乗る路線も調べていない（決めつけない）
  */
-function railLineNote(near: string, stationEnd: 'to' | 'from'): string {
+function railLineNote(near: string, stationEnd: 'to' | 'from', far: boolean): string {
+  if (far) {
+    return stationEnd === 'to'
+      ? `線は目安です。${near}までは車やバスなどで行く区間です。その先は線路に沿って描いています。実際に乗る路線とは違うことがあります。`
+      : `線は目安です。${near}からは車やバスなどで行く区間です。その手前は線路に沿って描いています。実際に乗る路線とは違うことがあります。`
+  }
   return stationEnd === 'to'
     ? `線は目安です。${near}までは歩く道、その先は線路に沿って描いています。実際に乗る路線とは違うことがあります。`
     : `線は目安です。${near}からは歩く道、その手前は線路に沿って描いています。実際に乗る路線とは違うことがあります。`
@@ -150,6 +162,7 @@ interface StationCtx {
   arrive?: StationArriveView
   mapDate?: string
   railNear?: string
+  railNearFar?: boolean
 }
 
 function legHtml(leg: Leg, st?: StationCtx): string {
@@ -195,7 +208,7 @@ function legHtml(leg: Leg, st?: StationCtx): string {
       <span class="jr-ico" aria-hidden="true">🚆</span>
       <div class="jr-body">
         <div class="jr-main">${text}</div>
-        ${st?.railNear ? `<div class="jr-sub">${esc(railLineNote(st.railNear, leg.stationEnd))}</div>` : ''}
+        ${st?.railNear ? `<div class="jr-sub">${esc(railLineNote(st.railNear, leg.stationEnd, st.railNearFar === true))}</div>` : ''}
         <div class="jr-sub">${reason}</div>
         <div class="jr-maplink"><a href="${esc(transitUrl(leg.from, leg.to))}" target="_blank" rel="noopener">この区間を Google マップで調べる</a></div>
         ${mapDate}
@@ -302,8 +315,8 @@ export function stationJourneyHtml(sj: StationJourney, opts: StationViewOpts = {
   // 入力欄は、駅から先がデマンド交通のときだけ置く（駅から歩くだけなら、時刻を入れても変わるものが無い）
   const st: StationCtx =
     sj.dir === 'in'
-      ? { arrive: sj.legs.some((l) => l.kind === 'flexOpen') ? (opts.arrive ?? { value: '' }) : undefined, mapDate: opts.mapDate, railNear: opts.railNear }
-      : { railNear: opts.railNear }
+      ? { arrive: sj.legs.some((l) => l.kind === 'flexOpen') ? (opts.arrive ?? { value: '' }) : undefined, mapDate: opts.mapDate, railNear: opts.railNear, railNearFar: opts.railNearFar }
+      : { railNear: opts.railNear, railNearFar: opts.railNearFar }
   return `<article class="jr jr-station">
     <div class="jr-station-head">
       <span class="jr-station-kicker">途中までの案内</span>

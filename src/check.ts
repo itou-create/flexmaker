@@ -36,7 +36,7 @@ import {
   type TStop,
 } from './transit/timetable.ts'
 import { rideFromStation, searchNextDays, viaStationNextDays, type Journey, type Leg, type Pt, type Station, type StationResult } from './transit/router.ts'
-import { buildRailNet, railLegShape, railStopsPath, type RailLegShape, type RailNet } from './transit/railPath.ts'
+import { ACCESS_WALK_MAX_M, buildRailNet, railLegShape, railStopsPath, type RailLegShape, type RailNet } from './transit/railPath.ts'
 import { journeysHtml, noResultHtml, stationJourneyHtml, type StationArriveView } from './transit/journeyView.ts'
 import {
   ODPT_TOP_URL,
@@ -226,7 +226,7 @@ function loadRailNet(): Promise<RailNet | null> {
   }
   return railNetCache
 }
-/** 鉄道などの区間（kind:'rail'）を、線路の形に沿って描くときの線（出発地〜最寄り駅と、最寄り駅〜範囲の中の駅）。無ければ1本の直線（legPts） */
+/** 鉄道などの区間（kind:'rail'）を、線路の形に沿って描くときの線（出発地〜最寄り駅と、最寄り駅〜範囲の中の駅）と、最寄り駅までの距離。無ければ1本の直線（legPts） */
 const railShapes = new WeakMap<Leg, RailLegShape>()
 /**
  * 時刻表にある鉄道の便の区間（kind:'bus' で pattern.rail）を、線路の形に沿って描くときの線。
@@ -566,6 +566,11 @@ function renderGoogleMap(): void {
         )
         continue
       }
+      if (part.kind === 'far') {
+        // 最寄り駅まで歩く距離ではない区間：細い灰色の直線
+        gLines.push(new g.maps.Polyline({ map: gmap, path, clickable: false, strokeColor: FAR_LINE.color, strokeWeight: FAR_LINE.weight, strokeOpacity: FAR_LINE.opacity, zIndex: 3 }))
+        continue
+      }
       if (part.kind === 'walk') {
         // 歩く線は、丸い点を並べる（鉄道などの線より細く見える大きさ）
         gLines.push(
@@ -696,13 +701,16 @@ function journeyMarks(j: { legs: Leg[] }): { lat: number; lon: number; n: number
 
 /**
  * 地図に描く線1本。区間（Leg）1つが1本になる。鉄道などの区間だけは、線路の形があるとき
- * 「出発地〜最寄り駅」（歩く線）と「最寄り駅〜範囲の中の駅」（鉄道などの線）の2本になる。
+ * 「出発地〜最寄り駅」（歩く線。駅まで 2km を超えるときは、細い灰色の直線）と「最寄り駅〜範囲の中の駅」（鉄道などの線）の2本になる。
  */
 interface MapPart {
-  /** 線の見た目。walk＝歩く（徒歩の区間と、出発地〜最寄り駅。駅への行き方は調べていない）／rail＝鉄道など（時刻表にある鉄道の便も、この線）／flex＝デマンド交通／bus＝路線バス */
-  kind: 'walk' | 'rail' | 'flex' | 'bus'
+  /**
+   * 線の見た目。walk＝歩く（徒歩の区間と、出発地〜最寄り駅。駅への行き方は調べていない）／rail＝鉄道など（時刻表にある鉄道の便も、この線）／
+   * flex＝デマンド交通／bus＝路線バス／far＝出発地〜最寄り駅が歩く距離ではないとき（車やバスなどで行く区間。行き方は調べていない）
+   */
+  kind: 'walk' | 'rail' | 'flex' | 'bus' | 'far'
   pts: [number, number][]
-  /** 道路に沿わせるときの道順の種類（Google マップのときだけ使う）。沿わせない線（路線バス・鉄道など・100m 未満の歩く線）は null */
+  /** 道路に沿わせるときの道順の種類（Google マップのときだけ使う）。沿わせない線（路線バス・鉄道など・100m 未満の歩く線・far）は null */
   road: RoadMode | null
   /** 路線バスの路線色 */
   color?: string
@@ -725,7 +733,12 @@ function mapParts(j: { legs: Leg[] }): MapPart[] {
         continue
       }
       const [a, b] = [shape.access[0], shape.access[shape.access.length - 1]]
-      const access: MapPart = { kind: 'walk', pts: shape.access, road: distanceM(a[0], a[1], b[0], b[1]) >= ROAD_MIN_WALK_M ? 'WALKING' : null }
+      // 出発地（逆向きなら行き先）から最寄り駅までが 2km を超えるときは、歩く線にしない（川内村の役場から神俣駅までは約13km）。
+      // 細い灰色の直線で描き、歩く道順の問い合わせもしない（road: null）
+      const access: MapPart =
+        shape.accessM > ACCESS_WALK_MAX_M
+          ? { kind: 'far', pts: shape.access, road: null }
+          : { kind: 'walk', pts: shape.access, road: distanceM(a[0], a[1], b[0], b[1]) >= ROAD_MIN_WALK_M ? 'WALKING' : null }
       const rail: MapPart = { kind: 'rail', pts: shape.rail, road: null }
       out.push(...(leg.stationEnd === 'to' ? [access, rail] : [rail, access]))
       continue
@@ -737,10 +750,13 @@ function mapParts(j: { legs: Leg[] }): MapPart[] {
 
 // 線の見た目（Google マップ・地理院地図・凡例でそろえる。凡例は styles.css の .map-legend .lg-*）。
 // 歩く＝丸い点を並べた線／鉄道など＝濃い灰色の実線に白い破線を重ねた、しま模様／デマンド＝桃色の破線／路線バス＝路線色の実線
+// （このほか、途中までの案内で、出発地から最寄り駅までが歩く距離ではないときの、細い灰色の直線 FAR_LINE がある）
 /** 歩く線：直径 dot の丸い点を、step おきに */
 const WALK_LINE = { color: '#4f6656', dot: 5, step: 11 }
 /** 鉄道などの線：太さ weight の実線の上に、太さ white・長さ dash の白い破線を、gap あけて重ねる */
 const RAIL_LINE = { color: '#3a4353', weight: 7, white: 3, dash: 9, gap: 7 }
+/** 出発地〜最寄り駅が歩く距離ではないときの線（far）：目立たない細い灰色の直線。凡例には出さない（案内の文で説明する） */
+const FAR_LINE = { color: '#8a9199', weight: 2, opacity: 0.9 }
 
 /** デマンド交通と路線バスの線の見た目（両エンジン共通） */
 function lineStyle(part: MapPart): { color: string; weight: number; dash: boolean } {
@@ -856,6 +872,11 @@ function renderLeafletMap(): void {
             lineJoin: 'round',
           }).addTo(lmap),
         )
+        continue
+      }
+      if (part.kind === 'far') {
+        // 最寄り駅まで歩く距離ではない区間：細い灰色の直線
+        lLines.push(L.polyline(path, { color: FAR_LINE.color, weight: FAR_LINE.weight, opacity: FAR_LINE.opacity, lineCap: 'round' }).addTo(lmap))
         continue
       }
       if (part.kind === 'walk') {
@@ -1309,8 +1330,11 @@ function searchCard(): string {
       const mapDate = ymdDash(sr.date) === ymdDash(new Date()) ? undefined : dateLabel(sr.date)
       // 鉄道などの線を線路の形に沿って描いたときは、鉄道の行に「線は線路の目安です」と書く
       const railLeg = sr.journey.legs.find((l) => l.kind === 'rail')
-      const railNear = railLeg ? railShapes.get(railLeg)?.station : undefined
-      result = `<div class="jr-list">${stationJourneyHtml(sr.journey, { dateText, arrive, mapDate, railNear })}</div>
+      const railShape = railLeg ? railShapes.get(railLeg) : undefined
+      const railNear = railShape?.station
+      // 出発地（逆向きなら行き先）から、その駅までが歩く距離ではないとき（2km を超える）は、「歩く道」と書かない
+      const railNearFar = !!railShape && railShape.accessM > ACCESS_WALK_MAX_M
+      result = `<div class="jr-list">${stationJourneyHtml(sr.journey, { dateText, arrive, mapDate, railNear, railNearFar })}</div>
         ${pastNote}
         <p class="check-small">範囲の外の区間の時刻は、鉄道会社などの案内でご確認ください。デマンド交通の所要時間は目安です（迎えの時間を約5分、走る速さを約25km/hとして見積もり）。</p>`
     } else if (journeys && journeys.length > 0) {

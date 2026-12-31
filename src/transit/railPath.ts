@@ -178,12 +178,23 @@ function shortest(net: RailNet, from: number[], to: number[]): { path: [number, 
   return { path: out, end, m: dist[end] }
 }
 
+/**
+ * 出発地（逆向きなら行き先）から最寄り駅までの直線が、この距離（m）を超えるときは、歩く区間として案内しない
+ * （「◯◯駅までは歩く道」と書かず、地図の線も「歩く」の点線にしない。車やバスなどで行く区間として、細い灰色の直線で描く）
+ */
+export const ACCESS_WALK_MAX_M = 2000
+
 /** railLegShape の結果。2本の線は区間の向きの順（'to'：access → rail／'from'：rail → access）で、最寄り駅の位置でつながる */
 export interface RailLegShape {
   /** 最寄り駅（範囲の外の側にいちばん近い、線路の形がある駅）の名前。「赤湯駅」 */
   station: string
-  /** 出発地〜最寄り駅（逆向きは、最寄り駅〜行き先）の2点。駅への行き方は調べていない（地図では「歩く」の線で描く） */
+  /**
+   * 出発地〜最寄り駅（逆向きは、最寄り駅〜行き先）の2点。駅への行き方は調べていない
+   * （地図では、accessM が ACCESS_WALK_MAX_M 以内なら「歩く」の線、超えるなら細い灰色の直線で描く）
+   */
   access: [number, number][]
+  /** 出発地（逆向きは行き先）から最寄り駅までの直線の距離（m） */
+  accessM: number
   /** 最寄り駅〜範囲の中の駅（逆向きは、範囲の中の駅〜最寄り駅）。線路の形に沿った線 */
   rail: [number, number][]
 }
@@ -227,7 +238,8 @@ export function railLegShape(net: RailNet, stations: Station[], leg: Extract<Leg
     [nearSt.lat, nearSt.lon],
   ]
   const station = `${nearSt.name}駅`
-  return leg.stationEnd === 'to' ? { station, access, rail } : { station, access: access.reverse(), rail: rail.reverse() }
+  const accessM = distanceM(far.lat, far.lon, nearSt.lat, nearSt.lon)
+  return leg.stationEnd === 'to' ? { station, access, accessM, rail } : { station, access: access.reverse(), accessM, rail: rail.reverse() }
 }
 
 /**
