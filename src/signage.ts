@@ -3,7 +3,8 @@
 // エリアが複数あれば 15秒ごとに順繰りに切り替える。判定は1分ごとに引き直す。
 //
 // 入口：マイページの「サイネージ表示」またはこの URL を直接モニタのブラウザで開く。
-// データは住民ページと同じ2通り（同梱デモ / #preview）。サーバ不要。
+// データの入口は3通り（同梱デモ / #preview / #shirataka＝実例・白鷹町の見本データ）。サーバ不要。
+// 実例のときは、見本であることを、見出しのすぐ下に出す。
 
 import './styles.css'
 import { normalizeView, type FlexView, type ViewArea } from './gtfs/flexReader.ts'
@@ -12,9 +13,12 @@ import { areaColor } from './areaColors'
 import { bookingNow } from './bookingNow'
 import { contactLineHtml, daysText, windowsText } from './viewText'
 import type { NoticeItem } from './types'
+import { EXAMPLE_HASH, EXAMPLE_INFO_LABEL, EXAMPLE_INFO_URL, EXAMPLE_NOTICE, EXAMPLE_SERVICE, exampleView, openedAsExample } from './exampleEntry'
 
 interface DemoData {
   source?: { municipality: string; serviceName: string; provider: string }
+  /** #shirataka：実例（白鷹町の見本データ） */
+  example?: boolean
   view: FlexView
   notices?: NoticeItem[]
 }
@@ -45,6 +49,11 @@ function render(): void {
       <div class="sg-title">${esc(title)}</div>
       <div class="sg-clock">${clock}</div>
     </header>
+    ${
+      data.example
+        ? `<div class="sg-sample">${EXAMPLE_NOTICE}。${EXAMPLE_INFO_LABEL}：<a href="${EXAMPLE_INFO_URL}" target="_blank" rel="noopener">${EXAMPLE_INFO_URL.replace(/^https:\/\//, '')}</a></div>`
+        : ''
+    }
     <div class="sg-area" style="border-color:${areaColor(i)}">
       <div class="sg-area-name"><span class="area-dot" style="background:${areaColor(i)}"></span>${esc(a.name)}</div>
       <div class="sg-status ${ns.cls}">${esc(ns.title)}</div>
@@ -57,7 +66,7 @@ function render(): void {
     ${data.notices?.[0] ? `<div class="sg-notice">🔔 ${esc(data.notices[0].text)}</div>` : ''}
     <footer class="sg-foot">
       <div class="sg-dots">${areas.map((_, j) => `<span class="${j === i ? 'on' : ''}"></span>`).join('')}</div>
-      <div class="sg-note">スマホでも調べられます：itou-create.github.io/flexmaker/check.html ／ この表示は目安です${contactLineHtml({ showUrl: true })}</div>
+      <div class="sg-note">スマホでも調べられます：itou-create.github.io/flexmaker/check.html${data.example ? EXAMPLE_HASH : ''} ／ この表示は目安です${contactLineHtml({ showUrl: true })}</div>
       <button type="button" id="sg-full" class="no-print">全画面</button>
     </footer>
   </div>`
@@ -75,6 +84,8 @@ async function main(): Promise<void> {
       return
     }
     data = { view: normalizeView(p.view), notices: p.notices }
+  } else if (openedAsExample()) {
+    data = { view: exampleView(), example: true }
   } else {
     const res = await fetch('./data/mizuho_town_mizuho_area.json')
     if (!res.ok) {
@@ -84,7 +95,7 @@ async function main(): Promise<void> {
     data = (await res.json()) as DemoData
     data.view = normalizeView(data.view)
   }
-  document.title = `サイネージ表示 — ${data.source?.serviceName ?? data.view.agencyName ?? ''}`
+  document.title = `サイネージ表示 — ${data.source?.serviceName ?? (data.example ? `${EXAMPLE_SERVICE}（見本）` : data.view.agencyName) ?? ''}`
   render()
   setInterval(() => {
     index++

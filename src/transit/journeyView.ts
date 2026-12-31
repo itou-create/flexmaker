@@ -3,9 +3,17 @@
 
 import type { ViewBooking } from '../gtfs/flexReader.ts'
 import type { Journey, Leg, StationJourney, StationOnward } from './router.ts'
+import { isSamplePhone } from '../viewText.ts'
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
+/** 予約の電話番号。押すと電話がかかるリンクにする。見本の番号（0000-00-0000）は、リンクにせず文字だけ */
+function telHtml(phone: string | undefined): string {
+  if (!phone) return ''
+  if (isSamplePhone(phone)) return `<span class="jr-tel">📞 ${esc(phone)}</span>`
+  return `<a class="jr-tel" href="tel:${esc(phone.replace(/[^\d+-]/g, ''))}">📞 ${esc(phone)}</a>`
 }
 
 /** 秒 → "9:05"。24時を超えたら「翌0:10」 */
@@ -103,7 +111,7 @@ export interface StationViewOpts {
   /** 選んだ日が今日でないとき、その日（「1月4日（月）」）。Google マップのリンクには日にちを渡せないので、文で伝える */
   mapDate?: string
   /**
-   * 地図の鉄道などの線を、線路の形に沿って描いたとき、範囲の外の側（出発地、逆向きなら行き先）にいちばん近い駅の名前（「三春駅」）。
+   * 地図の鉄道などの線を、線路の形に沿って描いたとき、範囲の外の側（出発地、逆向きなら行き先）にいちばん近い駅の名前（「赤湯駅」）。
    * 渡したときだけ「線は目安です。…」と書く（線路の形が無く直線で描いたときは渡さない）
    */
   railNear?: string
@@ -205,7 +213,7 @@ function legHtml(leg: Leg, st?: StationCtx): string {
         : ''
     const f = leg.flex
     const station = leg.from.name ?? '駅'
-    const tel = f.phone ? `<a class="jr-tel" href="tel:${esc(f.phone.replace(/[^\d+-]/g, ''))}">📞 ${esc(f.phone)}</a>` : ''
+    const tel = telHtml(f.phone)
     const base = f.booking
     const lead = base && base.type === 0 ? '' : `${esc(station)}に着く時刻が決まったら、`
     // 便ごとに決まりが違う時間帯（朝の便だけ前日締切、など）は、その決まりも書く
@@ -233,7 +241,7 @@ function legHtml(leg: Leg, st?: StationCtx): string {
   const f = leg.flex
   const fromName = leg.fromZone ? '乗りたい場所（区域の中）' : (leg.from.name ?? '乗り場')
   const toName = leg.toZone ? '行き先（区域の中）' : (leg.to.name ?? '降り場')
-  const tel = f.phone ? `<a class="jr-tel" href="tel:${esc(f.phone.replace(/[^\d+-]/g, ''))}">📞 ${esc(f.phone)}</a>` : ''
+  const tel = telHtml(f.phone)
   return `<li class="jr-leg jr-flex">
     <span class="jr-ico" aria-hidden="true">🚕</span>
     <div class="jr-body">

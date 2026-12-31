@@ -1,9 +1,10 @@
 // 簡易チラシページ。エリアごとに A4 1枚の案内を作り、そのまま印刷できる。
 // 回覧板・公民館や病院の掲示板向け。大きな文字・大きな電話番号で。
 //
-// データの入口は住民ページ（check.ts）と同じ2通り：
+// データの入口は3通り：
 //   - 同梱デモ（public/data/*.json）
 //   - #preview：作成画面が localStorage に置いた作りかけデータ
+//   - #shirataka：実例（白鷹町の見本データ。src/exampleEntry.ts）。見本であることを、紙のいちばん上に出す
 // 地図はタイルを使わず、区域の形を SVG で描く（印刷時にタイルの読み込み待ちで欠けるのを避ける）。
 // QR コードは外部サービス（api.qrserver.com）で画像化し、失敗したら URL の文字だけ残す。
 // ※自前の QR 生成に置き換えるのは今後の課題（CLAUDE.md）
@@ -13,6 +14,7 @@ import { normalizeView, type FlexView, type ViewArea } from './gtfs/flexReader.t
 import { loadPreview } from './preview'
 import { areaColor } from './areaColors'
 import { bookingText, contactLineHtml, daysText, windowsText } from './viewText'
+import { EXAMPLE_HASH, EXAMPLE_INFO_LABEL, EXAMPLE_INFO_URL, EXAMPLE_NOTICE, EXAMPLE_SERVICE, exampleView, openedAsExample } from './exampleEntry'
 import { getGoogleMapsKey } from './mapsKey'
 import { staticMapUrl } from './googleStatic'
 
@@ -28,6 +30,8 @@ interface DemoSource {
 }
 interface DemoData {
   source?: DemoSource
+  /** #shirataka：実例（白鷹町の見本データ） */
+  example?: boolean
   view: FlexView
 }
 
@@ -122,9 +126,18 @@ function flyerHtml(a: ViewArea, i: number, data: DemoData): string {
       : `乗り降りできる場所は約${stopCount}か所あります`
   const src = data.source
     ? `データ出典：${esc(data.source.provider)}「${esc(data.source.serviceName)}」（公共交通オープンデータセンター、${esc(data.source.license)}）`
-    : 'このチラシは作成中のデータから作られています（試作・公式の案内ではありません）'
+    : data.example
+      ? '白鷹町「白鷹町デマンドタクシーについて」と町内便のチラシ（2026-12-31 閲覧）から、このツールで作った見本データです。区域の形：「歴史的行政区域データセットβ版」（人文学オープンデータ共同利用センター、CC BY-SA 4.0）を加工して作成'
+      : 'このチラシは作成中のデータから作られています（試作・公式の案内ではありません）'
+  // 見本（実例）のチラシは、紙のいちばん上に、見本であることと町のページを出す（刷った紙だけを見た人にも分かるように、URL は文字で見せる）
+  const sampleBand = data.example
+    ? `<div class="flyer-sample">${EXAMPLE_NOTICE}。${EXAMPLE_INFO_LABEL}：<a href="${EXAMPLE_INFO_URL}" target="_blank" rel="noopener">${EXAMPLE_INFO_URL.replace(/^https:\/\//, '')}</a></div>`
+    : ''
+  // スマホで確かめるページ。見本（実例）のチラシは、見本の住民ページを指す
+  const pageUrl = data.example ? PAGE_URL + EXAMPLE_HASH : PAGE_URL
 
   return `<article class="flyer">
+    ${sampleBand}
     <header class="flyer-head" style="border-color:${areaColor(i)}">
       <div class="flyer-kicker">予約して乗る、のりあい交通のご案内</div>
       <h1>${esc(a.name)}</h1>
@@ -153,8 +166,8 @@ function flyerHtml(a: ViewArea, i: number, data: DemoData): string {
     </div>
     <footer class="flyer-foot">
       <div class="flyer-qr">
-        <img src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(PAGE_URL)}" alt="確認ページのQRコード" onerror="this.remove()">
-        <div class="flyer-qr-text"><b>スマホで「うちから乗れる？」を確認</b><br>${esc(PAGE_URL)}</div>
+        <img src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(pageUrl)}" alt="確認ページのQRコード" onerror="this.remove()">
+        <div class="flyer-qr-text"><b>スマホで「うちから乗れる？」を確認</b><br>${esc(pageUrl)}</div>
       </div>
       <div class="flyer-src">${src}${contactLineHtml({ showUrl: true })}</div>
     </footer>
@@ -171,6 +184,8 @@ async function main(): Promise<void> {
       return
     }
     data = { view: normalizeView(p.view) }
+  } else if (openedAsExample()) {
+    data = { view: exampleView(), example: true }
   } else {
     const res = await fetch('./data/mizuho_town_mizuho_area.json')
     if (!res.ok) {
@@ -181,7 +196,7 @@ async function main(): Promise<void> {
     data.view = normalizeView(data.view)
   }
 
-  document.title = `チラシ印刷 — ${data.source?.serviceName ?? data.view.areas[0]?.name ?? 'デマンド交通'}`
+  document.title = `チラシ印刷 — ${data.source?.serviceName ?? (data.example ? `${EXAMPLE_SERVICE}（見本）` : data.view.areas[0]?.name) ?? 'デマンド交通'}`
   app.innerHTML = `
     <div class="flyer-toolbar no-print">
       <div>

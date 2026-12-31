@@ -23,6 +23,14 @@ export function bookingText(a: ViewArea): string {
   return '当日でも予約できます。'
 }
 
+/**
+ * 見本の電話番号（0000-00-0000）か。見本の番号は、押しても電話がかからないよう、リンクにせず文字だけで出す
+ * （住民ページの「電話で予約する」と、乗りつぎ検索の結果の電話番号）
+ */
+export function isSamplePhone(phone: string): boolean {
+  return phone.replace(/\D/g, '') === '0000000000'
+}
+
 export function windowsText(a: ViewArea): string {
   return a.windows.map((w) => `${w.start}〜${w.end}`).join('、')
 }

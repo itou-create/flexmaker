@@ -1,6 +1,6 @@
 // 区域ポリゴンの道具：GeoJSON からの取り込みと、頂点の間引き（Douglas-Peucker）。
 // 行政界データ（国土数値情報など）は数千頂点あるので、手で描く代わりにファイルから
-// 取り込んで自動で間引く（scripts/fetch-tamura-zones.mjs と同じやり方）。
+// 取り込んで自動で間引く（実例の区域を作る scripts/fetch-shirataka-zone.mjs も、この zoneFromGeojson を使う）。
 
 /** 線分 ab から点 p までの距離（度のままの近似。区域の間引きには十分） */
 function perpDist(p: [number, number], a: [number, number], b: [number, number]): number {

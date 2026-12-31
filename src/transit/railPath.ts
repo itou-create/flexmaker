@@ -177,7 +177,7 @@ function shortest(net: RailNet, from: number[], to: number[]): [number, number][
 
 /** railLegShape の結果。2本の線は区間の向きの順（'to'：access → rail／'from'：rail → access）で、最寄り駅の位置でつながる */
 export interface RailLegShape {
-  /** 最寄り駅（範囲の外の側にいちばん近い、線路の形がある駅）の名前。「三春駅」 */
+  /** 最寄り駅（範囲の外の側にいちばん近い、線路の形がある駅）の名前。「赤湯駅」 */
   station: string
   /** 出発地〜最寄り駅（逆向きは、最寄り駅〜行き先）の2点。駅への行き方は調べていない（地図では「歩く」の線で描く） */
   access: [number, number][]

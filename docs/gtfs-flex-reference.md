@@ -119,11 +119,11 @@ Flex で増えるのは4ファイル。他は通常の GTFS と同じ。
 - MobilityData **gtfs-validator**（Java）：https://github.com/MobilityData/gtfs-validator — Web 版 https://gtfs-validator.mobilitydata.org/ にzipを投げれば手軽
 - このツールの `src/gtfs/validate.ts` は、上の条件付き必須／禁止のうち Flex 固有のものだけを実装した簡易版。**正規バリデータの代わりにはならない**
 
-### 正規バリデータでの検証結果（2026-10-03、gtfs-validator v8.0.1 CLI・Java 17）
+### 正規バリデータでの検証結果（gtfs-validator v8.0.1 CLI・Java 17。白鷹町は 2026-12-31、ほかは 2026-10-03）
 
 | フィード | ERROR | WARNING |
 |---|---|---|
-| flexmaker 出力：田村らくらくタクシー（5エリア・運休日・便別締切入り） | **0** | mixed_case ×20（下記） |
+| flexmaker 出力：白鷹町デマンドタクシー（見本データ。1エリア・9つの時間帯・運休日入り） | **0** | mixed_case ×2（下記） |
 | flexmaker 出力：サンプル町（2エリア） | **0** | mixed_case ×11 |
 | 比較：ODPT 実データ 瑞穂町 | 0 | contact無し ×1、mixed_case ×14、unexpected_enum_value ×1 |
 

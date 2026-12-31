@@ -1511,3 +1511,32 @@ a.link-a:hover { background: var(--green-tint); }
   color: var(--green-deep);
 }
 .jr-chip-btn:hover { background: var(--green-soft); }
+
+/* ── 実例（白鷹町の見本データ）を出す画面の注意書き「見本です。町の公式の案内ではありません。電話番号も見本です」──
+   住民ページ（#shirataka）・チラシ・待合所の画面に、読める大きさで出す（src/exampleEntry.ts） */
+.check-sample-band { font-size: 16px; line-height: 1.6; color: #6b4506; }
+.check-sample-band a { color: inherit; text-decoration: underline; white-space: nowrap; }
+.flyer-sample {
+  margin-bottom: 14px;
+  padding: 8px 14px;
+  border: 2px solid #c98410;
+  border-radius: 10px;
+  background: #fff1d6;
+  color: #6b4506;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.6;
+}
+.flyer-sample a { color: inherit; }
+.sg-sample {
+  margin-top: 2vmin;
+  padding: 1.4vmin 3vmin;
+  border: 0.4vmin solid var(--warn);
+  border-radius: 16px;
+  background: var(--warn-soft);
+  color: #6b4506;
+  font-size: 3.2vmin;
+  font-weight: 700;
+  line-height: 1.5;
+}
+.sg-sample a { color: inherit; }

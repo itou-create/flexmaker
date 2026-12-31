@@ -70,7 +70,7 @@ export interface BookingRule {
 /**
  * 運行時間帯。"08:00"〜"17:00" のような1日の中の帯。帯ごとに1便（trip）になる。
  * booking を入れると、この便だけエリア共通の予約ルールと違う締切にできる
- * （例：朝6:30〜7:30発の便だけ前日16:30まで。田村らくらくタクシーの実例）。
+ * （例：朝6:30〜7:30発の便だけ前日16:30まで）。
  */
 export interface ServiceWindow {
   start: string

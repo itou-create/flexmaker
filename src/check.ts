@@ -3,10 +3,11 @@
 //
 // 作成画面（main.ts）とは入口を分け、GTFS の読み側（flexReader の FlexView）だけを共有する。
 // 画面に GTFS の項目名は出さない（CLAUDE.md 設計原則1）。高齢の方が読める文字と言葉で。
-// データは2通り：
+// データの入口：
 //   - デモ用に同梱した public/data/*.json（ODPT・CC BY 4.0。出典表示は必須）
 //   - #preview で開かれたとき：作成画面が localStorage に置いた作りかけデータ（src/preview.ts）
-//   - #tamura で開かれたとき：実例（src/gtfs/tamura.ts）を flexWriter → flexReader に通したもの（プレビューと同じ道筋）
+//   - #shirataka で開かれたとき：実例（白鷹町の見本データ。src/gtfs/shirataka.ts）を flexWriter → flexReader に通したもの
+//     （プレビューと同じ道筋。src/exampleEntry.ts）。見本であることを、読める大きさで出す
 //   - #d=… で開かれたとき：リンクに入っている入力（src/shareLink.ts）を、同じ道筋で表示する。
 //     リンクは誰でも作れるので、中身は shareLink.ts が形を調べたものだけを使い、名前などの文字は必ずエスケープして出す
 
@@ -15,11 +16,11 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { normalizeView, readFlexFiles, type FlexView, type ViewArea, type ViewStop } from './gtfs/flexReader.ts'
 import { buildFlexFiles } from './gtfs/flexWriter'
-import { tamuraService } from './gtfs/tamura.ts'
+import { EXAMPLE_HASH, EXAMPLE_INFO_LABEL, EXAMPLE_INFO_URL, EXAMPLE_NOTICE, EXAMPLE_SERVICE, EXAMPLE_TOWN, exampleView, openedAsExample } from './exampleEntry'
 import { loadPreview } from './preview'
 import { SHARE_BROKEN_TEXT, decodeShare, isShareHash } from './shareLink'
 import { areaColor } from './areaColors'
-import { CONTACT_URL, ENTRY_NOTICE_SHORT, bookingText, contactLineHtml, daysText, windowsText } from './viewText'
+import { CONTACT_URL, ENTRY_NOTICE_SHORT, bookingText, contactLineHtml, daysText, isSamplePhone, windowsText } from './viewText'
 import { bookingNow, runsOn } from './bookingNow'
 import { getGoogleMapsKey } from './mapsKey'
 import { createGoogleMap, gapi } from './gmaps'
@@ -69,8 +70,8 @@ interface DemoSource {
 interface DemoData {
   /** 同梱データのときだけある。無ければプレビュー表示 */
   source?: DemoSource
-  /** #tamura：実例（田村市）。このツールで作成したデータで、公式の案内ではない */
-  tamura?: boolean
+  /** #shirataka：実例（白鷹町の見本データ）。このツールで作ったデータで、町の公式の案内ではない。電話番号も見本 */
+  example?: boolean
   /** #d=…：リンクに入っているデータ。by は作成した人（入力された公開者名。無ければ事業者名） */
   shared?: { by: string }
   view: FlexView
@@ -1135,7 +1136,7 @@ function quickDestinations(): { name: string; lat: number; lon: number }[] {
     out.push({ name, lat, lon })
   }
   const nearby = fixedStopsNearby()
-  // 乗り場の無い形態（区域だけ。田村市など）：降車区域の中に入る停留所だけ。区域の外の停留所は押しても行けない。
+  // 乗り場の無い形態（区域だけ。白鷹町の実例など）：降車区域の中に入る停留所だけ。区域の外の停留所は押しても行けない。
   // 1つも無ければ空（「よく行く場所」の行ごと出ない）
   if (area.board.stops.length === 0) {
     const zones = area.alight.zones
@@ -1457,20 +1458,24 @@ function renderPanel(): void {
     b?.message ? `<p>${esc(b.message)}</p>` : '',
     `<p class="check-big">${esc(bookingText(area))}</p>`,
     extraNotes,
+    // 見本の番号（0000-00-0000）は、押しても電話がかからないよう、リンクにせず文字だけ
     phone
-      ? `<a class="check-call" href="tel:${esc(phone.replace(/[^\d+-]/g, ''))}">📞 電話で予約する<span>${esc(phone)}</span></a>`
+      ? isSamplePhone(phone)
+        ? `<p class="check-big">予約のお電話：<b>${esc(phone)}</b></p>`
+        : `<a class="check-call" href="tel:${esc(phone.replace(/[^\d+-]/g, ''))}">📞 電話で予約する<span>${esc(phone)}</span></a>`
       : '',
     httpUrl(b?.bookingUrl) ? `<p><a href="${esc(httpUrl(b?.bookingUrl))}" target="_blank" rel="noopener">インターネットで予約する</a></p>` : '',
     httpUrl(b?.infoUrl) ? `<p><a href="${esc(httpUrl(b?.infoUrl))}" target="_blank" rel="noopener">くわしい案内を見る</a></p>` : '',
   ].join('')
 
-  // チラシは同梱データ（瑞穂町）と #preview の2通りだけなので、実例（#tamura）とリンクのデータ（#d=）では出さない
-  const flyerLink = data.tamura || data.shared
+  // チラシは同梱データ（瑞穂町）・#preview・実例（#shirataka）の3通り。リンクのデータ（#d=）では出さない
+  const flyerLink = data.shared
     ? ''
-    : `<p class="check-small"><a href="flyer.html${location.hash === '#preview' ? '#preview' : ''}" target="_blank" rel="noopener">🖨 このご案内をチラシ（A4）にして印刷する</a></p>`
-  const footer = data.tamura
+    : `<p class="check-small"><a href="flyer.html${data.example ? EXAMPLE_HASH : location.hash === '#preview' ? '#preview' : ''}" target="_blank" rel="noopener">🖨 このご案内をチラシ（A4）にして印刷する</a></p>`
+  const footer = data.example
     ? `<footer class="check-foot">
-      <p>田村市『田村らくらくタクシー』利用ガイド（令和6年4月1日発行）から、このツールで作成したデータ。公式の案内ではありません。最新の運行・予約方法は <a href="https://www.city.tamura.lg.jp/soshiki/1/rakuraku.html" target="_blank" rel="noopener">田村市の案内</a> でご確認ください。</p>
+      <p>${EXAMPLE_TOWN}「白鷹町デマンドタクシーについて」と町内便のチラシ（2026-12-31 閲覧）から、このツールで作った見本データです。町の公式の案内ではありません。電話番号も見本です。最新の運行・予約方法は <a href="${EXAMPLE_INFO_URL}" target="_blank" rel="noopener">${EXAMPLE_INFO_LABEL}</a> でご確認ください。</p>
+      <p>区域の形：「歴史的行政区域データセットβ版」（<a href="https://geoshape.ex.nii.ac.jp/city/" target="_blank" rel="noopener">人文学オープンデータ共同利用センター</a>、<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.ja" target="_blank" rel="noopener">CC BY-SA 4.0</a>）を加工して作成（頂点を間引いたもの）。</p>
       ${fixedSourcesHtml()}
       ${stationSourceHtml()}
       ${contactLineHtml()}
@@ -1534,9 +1539,11 @@ function renderPanel(): void {
     ${
       data.shared
         ? `<div class="check-preview-band">このページは、リンクに入っているデータを表示しています${data.shared.by ? `（作成：${esc(data.shared.by)}）` : ''}。くわしくは作成元にお問い合わせください</div>`
-        : s || data.tamura
-          ? ''
-          : '<div class="check-preview-band">プレビュー — 作成中のデータを表示しています</div>'
+        : data.example
+          ? `<div class="check-preview-band check-sample-band">${EXAMPLE_NOTICE}。<a href="${EXAMPLE_INFO_URL}" target="_blank" rel="noopener">${EXAMPLE_INFO_LABEL}を見る</a></div>`
+          : s
+            ? ''
+            : '<div class="check-preview-band">プレビュー — 作成中のデータを表示しています</div>'
     }
     ${noticeBands}
     ${areaChips}
@@ -1654,12 +1661,12 @@ async function main(): Promise<void> {
     data = { view, notices: sv.notices, shared: { by: sv.feedPublisherName.trim() || sv.agency.name.trim() } }
     area = data.view.areas[0]
     setSharedHeading()
-  } else if (location.hash === '#tamura') {
-    // 実例（田村市）。作成画面の「実例（田村市）」と同じデータを、プレビューと同じ道筋（書き出し → 読み込み）で表示する
-    data = { view: normalizeView(readFlexFiles(buildFlexFiles(tamuraService()))), tamura: true }
+  } else if (openedAsExample()) {
+    // 実例（白鷹町の見本データ）。作成画面の「実例（白鷹町）」と同じデータを、プレビューと同じ道筋（書き出し → 読み込み）で表示する
+    data = { view: exampleView(), example: true }
     area = data.view.areas[0]
-    sub.textContent = '田村市「田村らくらくタクシー」（このツールで作成したデータ。公式の案内ではありません）'
-    document.title = 'うちから乗れる？ — 田村らくらくタクシー（実例）'
+    sub.textContent = `${EXAMPLE_TOWN}「${EXAMPLE_SERVICE}」（見本です。町の公式の案内ではありません）`
+    document.title = `うちから乗れる？ — ${EXAMPLE_SERVICE}（見本）`
   } else {
     const res = await fetch('./data/mizuho_town_mizuho_area.json')
     if (!res.ok) {
@@ -1709,7 +1716,7 @@ async function main(): Promise<void> {
     if (!btn) return
     area = data.view.areas[Number(btn.dataset.area)]
     // プレビューの見出しとタブ名は、選んでいるエリアの名前に合わせる（同梱データと実例の見出しは変えない）
-    if (!data.source && !data.tamura) setPreviewHeading()
+    if (!data.source && !data.example) setPreviewHeading()
     renderMap()
     renderPanel()
     fitArea()

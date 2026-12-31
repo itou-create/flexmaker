@@ -4,13 +4,13 @@
 
 import { emptyService } from '../draft'
 import { exampleService } from '../gtfs/example'
-import { tamuraService } from '../gtfs/tamura.ts'
+import { shiratakaService } from '../gtfs/shirataka.ts'
 import { getState } from '../state'
 
 /** 自分で入力した内容があるか（白紙・サンプル・実例のどれとも同じでなければ、ある） */
 export function hasOwnInput(): boolean {
   const cur = JSON.stringify(getState().service)
-  return ![emptyService(), exampleService(), tamuraService()].some((s) => JSON.stringify(s) === cur)
+  return ![emptyService(), exampleService(), shiratakaService()].some((s) => JSON.stringify(s) === cur)
 }
 
 /** 見本を読み込んでよいか。自分で入力した内容があるときだけ確認を出す */
