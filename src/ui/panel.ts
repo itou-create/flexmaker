@@ -420,12 +420,20 @@ function render(): void {
       <label class="field"><span>公開者URL</span><input id="pub-url" name="feedPublisherUrl" type="url" value="${esc(sv.feedPublisherUrl)}" placeholder="https://" inputmode="url"></label>
     </div>
     <div id="issues-slot">${renderIssues(issues)}</div>
+    <div class="next-steps" id="next-steps">
+      <span class="field-label">このあと、すること</span>
+      <ol>
+        <li><strong>zip を保存する</strong>：これが GTFS-Flex のデータです。庁内の共有フォルダなど、なくならない場所に置いてください。</li>
+        <li><strong>正規の検査にかける</strong>：<a href="https://gtfs-validator.mobilitydata.org/" target="_blank" rel="noopener">MobilityData の正規バリデータ</a>で確かめます。</li>
+        <li><strong>公開する</strong>：町のホームページに zip を置くか、公共交通オープンデータセンターや GTFSデータリポジトリに、GTFS-Flex を載せられるか相談してください。</li>
+        <li><strong>住民に知らせる</strong>：チラシ（A4）を印刷して配れます。
+          <a data-act="flyer" class="btn" href="flyer.html#preview" target="_blank" rel="noopener">チラシ（A4）を印刷する</a></li>
+      </ol>
+    </div>
     <div class="export-extra">
-      <a data-act="flyer" class="btn" href="flyer.html#preview" target="_blank" rel="noopener">チラシ（A4）を印刷する</a>
       <button type="button" data-act="reset" class="secondary small">入力を白紙に戻す</button>
     </div>
-    <p class="note">入力はこの端末に自動保存されます（次に開いたとき続きから）。ここでの検査は簡易なものです。本番のデータは
-      <a href="https://gtfs-validator.mobilitydata.org/" target="_blank" rel="noopener">MobilityData の正規バリデータ</a>にもかけてください。</p>
+    <p class="note">入力はこの端末に自動保存されます（次に開いたとき続きから）。ここでの検査は簡易なものです。本番のデータは MobilityData の正規バリデータにもかけてください。</p>
   </section>
   <footer class="panel-foot">${contactLineHtml()}</footer>
   </div>
@@ -435,6 +443,7 @@ function render(): void {
     <button type="button" data-act="validate" class="secondary">検証する</button>
     <a data-act="preview" class="btn" href="check.html#preview" target="_blank" rel="noopener">住民ページで見る</a>
     <button type="button" data-act="download" class="primary">zip を出す</button>
+    <p class="bar-note">この端末だけで見られる確認用です。ほかの人には見えません</p>
   </div>
   `
   if (keepFields && patchIssueParts(html)) return
@@ -752,6 +761,8 @@ function onClick(e: Event): void {
         return
       }
       downloadBytes(buildZip(files), `${sv.agency.id || sv.areas[0]?.routeId || 'gtfs-flex'}.zip`)
+      // zip を出したあと、何をすればよいか（「このあと、すること」）まで画面を動かして見せる
+      panelRoot.querySelector('#next-steps')?.scrollIntoView({ block: 'start' })
       break
     }
     case 'preview':
