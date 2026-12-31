@@ -538,24 +538,30 @@ button.x:hover { color: var(--ng); background: var(--ng-soft); transform: none; 
 }
 .note a { color: var(--green-deep); font-weight: 700; }
 
-/* 闕ｳ荵昶・陜暦ｽｺ陞ｳ螢ｹ笘・ｹｧ蛹ｺ譯・抄諛翫Σ郢晢ｽｼ */
+/* 下の固定する操作バー。
+   文（検証の結果）をボタンの上に1行で置く。パネルの幅は、スマホでは画面の幅、パソコンでも 470px までなので、
+   文とボタンを横に並べると、文の幅が無くなって縦に1文字ずつ並ぶ（幅 390px）か、何行にも折れる（幅 1280px）。
+   パネルの直下にある（.panel-inner の外）ので、左右にはみ出す margin は付けない */
 .actionbar {
   position: sticky;
   bottom: 0;
   z-index: 5;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin: 0 -14px;
-  padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+  gap: 6px 8px;
+  padding: 8px 16px calc(10px + env(safe-area-inset-bottom, 0px));
   background: rgba(238, 246, 239, 0.9);
   backdrop-filter: blur(10px);
   border-top: 1px solid var(--line);
 }
-.actionbar .status { flex: 1; min-width: 0; font-size: 12.5px; color: var(--muted); }
+.actionbar .status {
+  flex: 1 0 100%; min-width: 0; font-size: 12.5px; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .actionbar .status.ok { color: var(--ok); font-weight: 700; }
 .actionbar .status.ng { color: var(--ng); font-weight: 700; }
-.actionbar button, .actionbar a.btn { flex: none; }
+.actionbar button, .actionbar a.btn { flex: 1 1 auto; white-space: nowrap; }
 .actionbar button.primary { padding-inline: 18px; }
 /* 郢晄㈱縺｡郢晢ｽｳ邵ｺ・ｫ髫穂ｹ昶雷郢ｧ荵斟懃ｹ晢ｽｳ郢ｧ・ｯ繝ｻ蝓溽悛邵ｺ蜉ｱ・樒ｹｧ・ｿ郢晄じ縲帝ｫ｢荵昶ｳ邵ｺ貅假ｼ櫁ｬｫ蝣ｺ・ｽ諛環・ｸindow.open 邵ｺ・ｯ郢晄じﾎ溽ｹ昴・縺醍ｸｺ霈費ｽ檎ｹｧ迢苓・陟・・窶ｲ邵ｺ繧・ｽ九・繝ｻ*/
 a.btn {
@@ -574,9 +580,19 @@ a.btn {
 }
 a.btn:hover { background: var(--surface-2); border-color: var(--line-strong); transform: translateY(-1px); }
 a.btn:focus-visible { outline: 3px solid var(--green-soft); outline-offset: 1px; }
-@media (max-width: 380px) {
-  .actionbar .status { display: none; }
-  .actionbar button, .actionbar a.btn { flex: 1; }
+/* 帯に幅があるとき（地図が上・パネルが下の並びで、幅 640px から）だけ、文とボタンを横1行に並べる */
+@media (min-width: 640px) and (max-width: 899px) {
+  .actionbar { flex-wrap: nowrap; padding-top: 10px; }
+  .actionbar .status { flex: 1 1 0; }
+  .actionbar button, .actionbar a.btn { flex: none; }
+}
+/* 幅の狭いスマホ：ボタン3つが1行に入るように、ボタンの左右の余白を詰める */
+@media (max-width: 420px) {
+  .actionbar { column-gap: 6px; padding-inline: 12px; }
+  .actionbar button, .actionbar a.btn, .actionbar button.primary { padding-inline: 10px; }
+}
+@media (max-width: 340px) {
+  .actionbar button, .actionbar a.btn, .actionbar button.primary { padding-inline: 6px; font-size: 13px; }
 }
 
 /* 隨渉隨渉 郢ｧ・ｪ郢晢ｽｼ郢晏干繝ｫ郢晢ｽｳ郢ｧ・ｰ騾包ｽｻ鬮ｱ・｢ 隨渉隨渉隨渉隨渉隨渉隨渉隨渉隨渉隨渉隨渉隨渉隨渉隨渉隨渉隨渉隨渉隨渉隨渉隨渉隨渉隨渉隨渉隨渉 */
