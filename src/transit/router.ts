@@ -271,9 +271,78 @@ export function search(tt: Timetable, origin: Pt, dest: Pt, opts: SearchOptions)
     return legs.reverse()
   }
 
+  /** 出発地・目的地と停留所のあいだを歩く時間（NO_WALK_M より近ければ 0。上の「出発地から歩ける停留所」と同じ数え方） */
+  const footSec = (m: number): number => (m < NO_WALK_M ? 0 : walkSec(m))
+
+  /**
+   * 最初に乗る便（時刻の決まった便。路線バスも鉄道も）の乗る停留所を、出発地に近いほうへ替える。
+   * 便をさがすとき（下の「1. 時刻の決まった便」）は、路線の手前の停留所から順に見て、先に乗れた停留所を乗る場所にする。
+   * そのため、出発地が駅の目の前でも、歩ける範囲に1つ手前の駅があると「手前の駅まで歩いて乗る」案内になっていた
+   * （その便は、このあと目の前の駅にも停まる）。
+   * 同じ便があとで停まる停留所（降りる停留所より前）のうち、出発地から歩ける距離（accessM）にあって、歩いて間に合う
+   * （出発したい時刻＋歩く時間 ≦ その停留所を出る時刻）ものがあれば、いちばん歩く距離の短い停留所から乗る形にする。
+   * 乗る便・降りる停留所・着く時刻は変わらない。家を出る時刻と歩く距離は、finish が直したあとの区間から計算する。
+   * 最初の便の前にあるのは、出発地からの徒歩1つか、何も無いか（legsTo の作り）。
+   */
+  function boardNearer(legs: Leg[]): void {
+    const first = legs.findIndex((l) => l.kind !== 'walk')
+    const ride = legs[first]
+    if (!ride || ride.kind !== 'bus') return
+    const stops = ride.pattern.stops
+    let bestIdx = ride.fromIdx
+    let bestM = distanceM(origin.lat, origin.lon, tt.stops[stops[bestIdx]].lat, tt.stops[stops[bestIdx]].lon)
+    for (let i = ride.fromIdx + 1; i < ride.toIdx; i++) {
+      const st = tt.stops[stops[i]]
+      const m = distanceM(origin.lat, origin.lon, st.lat, st.lon)
+      if (m > accessM || m >= bestM) continue
+      if (opts.depSec + footSec(m) > ride.trip.dep[i]) continue // 歩いて間に合わない
+      bestIdx = i
+      bestM = m
+    }
+    if (bestIdx === ride.fromIdx) return
+    const head: Leg[] = bestM >= NO_WALK_M ? [{ kind: 'walk', from: origin, to: ptOf(stops[bestIdx]), sec: walkSec(bestM), m: bestM }] : []
+    legs.splice(0, first + 1, ...head, { ...ride, fromIdx: bestIdx, dep: ride.trip.dep[bestIdx] })
+  }
+
+  /**
+   * 最後に乗る便（時刻の決まった便）の降りる停留所を、目的地に近いほうへ替える。boardNearer と同じ考え方。
+   * 同じ便が停まる停留所（乗る停留所よりあと）のうち、目的地から歩ける距離（accessM）にあって、そこで降りて歩いても
+   * 着く時刻がいまより遅くならないものがあれば、いちばん歩く距離の短い停留所で降りる形にする。
+   * 返すのは、目的地に着く時刻（替えなければ arr のまま。替えたときは、同じか、早くなる）。
+   * 最後の便のあとにあるのは、目的地までの徒歩1つか、何も無いか。
+   */
+  function alightNearer(legs: Leg[], arr: number): number {
+    let last = legs.length - 1
+    while (last >= 0 && legs[last].kind === 'walk') last--
+    const ride = legs[last]
+    if (!ride || ride.kind !== 'bus') return arr
+    const stops = ride.pattern.stops
+    let bestIdx = ride.toIdx
+    let bestM = distanceM(dest.lat, dest.lon, tt.stops[stops[bestIdx]].lat, tt.stops[stops[bestIdx]].lon)
+    let bestArr = arr
+    for (let i = ride.fromIdx + 1; i < stops.length; i++) {
+      if (i === ride.toIdx) continue
+      const st = tt.stops[stops[i]]
+      const m = distanceM(dest.lat, dest.lon, st.lat, st.lon)
+      if (m > accessM || m >= bestM) continue
+      const t = ride.trip.arr[i] + footSec(m)
+      if (t > arr) continue // 着く時刻が遅くなる
+      bestIdx = i
+      bestM = m
+      bestArr = t
+    }
+    if (bestIdx === ride.toIdx) return arr
+    const tail: Leg[] = bestM >= NO_WALK_M ? [{ kind: 'walk', from: ptOf(stops[bestIdx]), to: dest, sec: walkSec(bestM), m: bestM }] : []
+    legs.splice(last, legs.length - last, { ...ride, toIdx: bestIdx, arr: ride.trip.arr[bestIdx] }, ...tail)
+    return bestArr
+  }
+
   function finish(legs: Leg[], arr: number): void {
     const rides = legs.filter((l) => l.kind !== 'walk').length
     if (rides === 0) return
+    // 乗る停留所・降りる停留所を、歩く距離の短いほうへ（手前の駅まで歩かせない）。先に乗る側、そのあと降りる側
+    boardNearer(legs)
+    arr = alightNearer(legs, arr)
     // 家を出る時刻：最初の乗り物の出発から、そこまでの徒歩を引く
     const first = legs.findIndex((l) => l.kind !== 'walk')
     const firstRide = legs[first] as Exclude<Leg, { kind: 'walk' | 'rail' | 'flexOpen' }>
