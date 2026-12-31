@@ -17,6 +17,13 @@ export interface LocalPlace {
 /** これより近い同じ名前の場所は、同じ場所とみなして1つにする（m） */
 const SAME_PLACE_M = 300
 
+/**
+ * 駅（kind 2）は、見ているエリアの中心からこの距離までのものだけを候補にする（m）。
+ * 駅は全国のものを持っているので、絞らないと「病院」で300km先の「市民病院前駅」が先頭に並ぶ。
+ * これより遠い駅は、打った文字が駅名とぴったり同じとき（「仙台」「仙台駅」。「駅」は有っても無くてもよい）だけ出す。
+ */
+const STATION_NEAR_M = 50_000
+
 /** くらべるための形：全角・半角をそろえ、小文字にし、空白を取り、カタカナをひらがなにする */
 export function normalizeForSearch(s: string): string {
   return s
@@ -36,6 +43,7 @@ function dist2(a: { lat: number; lon: number }, b: { lat: number; lon: number })
 /**
  * 名前に query を含む場所を、最大 max 件。並びは、名前がぴったり同じ → 名前の先頭が同じ → 途中に含む の順で、
  * 同じなら 種類（乗り場・降り場 → バス停 → 駅）→ center に近い順。同じ名前で近い場所は1つにする。
+ * 駅だけは、center から 50km より遠いものを、駅名とぴったり同じときのほかは候補にしない（STATION_NEAR_M）。
  * query が2文字未満なら空。
  */
 export function matchLocalPlaces(query: string, places: LocalPlace[], center: { lat: number; lon: number }, max: number): LocalPlace[] {
@@ -46,7 +54,10 @@ export function matchLocalPlaces(query: string, places: LocalPlace[], center: { 
     const n = (p.norm ??= normalizeForSearch(p.name))
     const at = n.indexOf(q)
     if (at < 0) continue
-    hits.push({ p, rank: n === q ? 0 : at === 0 ? 1 : 2, d: dist2(p, center) })
+    const d = dist2(p, center)
+    // 遠くの駅は、駅名とぴったり同じとき（駅の名前には「駅」を付けてあるので、「駅」を足した形ともくらべる）だけ
+    if (p.kind === 2 && d > STATION_NEAR_M * STATION_NEAR_M && n !== q && n !== `${q}駅`) continue
+    hits.push({ p, rank: n === q ? 0 : at === 0 ? 1 : 2, d })
   }
   hits.sort((a, b) => a.rank - b.rank || a.p.kind - b.p.kind || a.d - b.d)
   const out: LocalPlace[] = []
