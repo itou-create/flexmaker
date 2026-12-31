@@ -546,6 +546,16 @@ button.x:hover { color: var(--ng); background: var(--ng-soft); transform: none; 
 .next-steps li strong { color: var(--ink); }
 .next-steps li a:not(.btn) { color: var(--green-deep); font-weight: 700; }
 .next-steps li a.btn { display: block; width: fit-content; margin: 6px 0 2px; }
+/* 「住民に見せるリンクを作る」。作ったあと、リンクの欄が下の帯に隠れないところまで動かす（scroll-margin） */
+.share { margin: 6px 0 2px; scroll-margin-bottom: 120px; }
+.share-row { display: flex; align-items: center; gap: 6px; }
+.share-row input { flex: 1; min-width: 0; }
+.share-row button { flex: none; white-space: nowrap; }
+.share .hint { margin: 4px 0 0; }
+/* 「別の端末で続きを直すリンク」は小さく */
+.share-edit { margin-top: 10px; font-size: 12px; color: var(--muted); }
+.share-edit .share-row { margin-top: 3px; }
+.share-edit input { padding: 5px 10px; }   /* 文字は 16px のまま（iOS で、押したときに画面が拡大しないように） */
 
 /* 下の固定する操作バー。
    文（検証の結果）をボタンの上に1行で置き、ボタンの下に小さい注意書き（「住民ページで見る」のこと。まん中のボタンの下に来るように中央にそろえる）。

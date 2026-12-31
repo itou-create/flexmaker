@@ -7,6 +7,8 @@
 //   - デモ用に同梱した public/data/*.json（ODPT・CC BY 4.0。出典表示は必須）
 //   - #preview で開かれたとき：作成画面が localStorage に置いた作りかけデータ（src/preview.ts）
 //   - #tamura で開かれたとき：実例（src/gtfs/tamura.ts）を flexWriter → flexReader に通したもの（プレビューと同じ道筋）
+//   - #d=… で開かれたとき：リンクに入っている入力（src/shareLink.ts）を、同じ道筋で表示する。
+//     リンクは誰でも作れるので、中身は shareLink.ts が形を調べたものだけを使い、名前などの文字は必ずエスケープして出す
 
 import './styles.css'
 import L from 'leaflet'
@@ -15,6 +17,7 @@ import { normalizeView, readFlexFiles, type FlexView, type ViewArea, type ViewSt
 import { buildFlexFiles } from './gtfs/flexWriter'
 import { tamuraService } from './gtfs/tamura.ts'
 import { loadPreview } from './preview'
+import { SHARE_BROKEN_TEXT, decodeShare, isShareHash } from './shareLink'
 import { areaColor } from './areaColors'
 import { CONTACT_URL, ENTRY_NOTICE_SHORT, bookingText, contactLineHtml, daysText, windowsText } from './viewText'
 import { bookingNow, runsOn } from './bookingNow'
@@ -68,6 +71,8 @@ interface DemoData {
   source?: DemoSource
   /** #tamura：実例（田村市）。このツールで作成したデータで、公式の案内ではない */
   tamura?: boolean
+  /** #d=…：リンクに入っているデータ。by は作成した人（入力された公開者名。無ければ事業者名） */
+  shared?: { by: string }
   view: FlexView
   notices?: NoticeItem[]
 }
@@ -99,6 +104,11 @@ function insideZone(lat: number, lon: number, rings: [number, number][][]): bool
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
+/** データに入っているリンク先を、リンクにしてよいか（http・https で始まるものだけ。javascript: などはリンクにしない） */
+function httpUrl(u: string | undefined): string {
+  return u && /^https?:\/\//i.test(u) ? u : ''
 }
 
 // 「いま予約できる？」の判定は src/bookingNow.ts（サイネージと共用）
@@ -772,13 +782,13 @@ function renderLeafletMap(): void {
           ? { color: areaColor(i), weight: 3, fillOpacity: 0.14 }
           : { color: areaColor(i), weight: 1.5, dashArray: '4 5', fillOpacity: 0.05 },
       )
-        .bindTooltip(x.name || z.name)
+        .bindTooltip(esc(x.name || z.name))
         .addTo(lStopLayer)
     }
   })
   for (const st of mapStopsOf(area)) {
     L.circleMarker([st.lat, st.lon], { radius: 6, color: '#4a80e0', weight: 2, fillColor: '#fff', fillOpacity: 1 })
-      .bindTooltip(st.name, { direction: 'top', offset: [0, -6] })
+      .bindTooltip(esc(st.name), { direction: 'top', offset: [0, -6] })
       .addTo(lStopLayer)
   }
 
@@ -860,7 +870,7 @@ function renderLeafletMap(): void {
       const icon = L.divIcon({ className: 'jr-pin', html: `<span style="background:${m.color}">${m.n}</span>`, iconSize: [26, 26], iconAnchor: [13, 13] })
       lLines.push(
         L.marker([m.lat, m.lon], { icon, interactive: false, zIndexOffset: 1000 })
-          .bindTooltip(m.title, { direction: 'top', offset: [0, -12] })
+          .bindTooltip(esc(m.title), { direction: 'top', offset: [0, -12] })
           .addTo(lmap) as unknown as L.Polyline,
       )
     }
@@ -1450,17 +1460,24 @@ function renderPanel(): void {
     phone
       ? `<a class="check-call" href="tel:${esc(phone.replace(/[^\d+-]/g, ''))}">📞 電話で予約する<span>${esc(phone)}</span></a>`
       : '',
-    b?.bookingUrl ? `<p><a href="${esc(b.bookingUrl)}" target="_blank" rel="noopener">インターネットで予約する</a></p>` : '',
-    b?.infoUrl ? `<p><a href="${esc(b.infoUrl)}" target="_blank" rel="noopener">くわしい案内を見る</a></p>` : '',
+    httpUrl(b?.bookingUrl) ? `<p><a href="${esc(httpUrl(b?.bookingUrl))}" target="_blank" rel="noopener">インターネットで予約する</a></p>` : '',
+    httpUrl(b?.infoUrl) ? `<p><a href="${esc(httpUrl(b?.infoUrl))}" target="_blank" rel="noopener">くわしい案内を見る</a></p>` : '',
   ].join('')
 
-  // チラシは同梱データ（瑞穂町）と #preview の2通りだけなので、実例（#tamura）では出さない
-  const flyerLink = data.tamura
+  // チラシは同梱データ（瑞穂町）と #preview の2通りだけなので、実例（#tamura）とリンクのデータ（#d=）では出さない
+  const flyerLink = data.tamura || data.shared
     ? ''
     : `<p class="check-small"><a href="flyer.html${location.hash === '#preview' ? '#preview' : ''}" target="_blank" rel="noopener">🖨 このご案内をチラシ（A4）にして印刷する</a></p>`
   const footer = data.tamura
     ? `<footer class="check-foot">
       <p>田村市『田村らくらくタクシー』利用ガイド（令和6年4月1日発行）から、このツールで作成したデータ。公式の案内ではありません。最新の運行・予約方法は <a href="https://www.city.tamura.lg.jp/soshiki/1/rakuraku.html" target="_blank" rel="noopener">田村市の案内</a> でご確認ください。</p>
+      ${fixedSourcesHtml()}
+      ${stationSourceHtml()}
+      ${contactLineHtml()}
+      <p>${ENTRY_NOTICE_SHORT}</p>
+    </footer>`
+    : data.shared
+    ? `<footer class="check-foot">
       ${fixedSourcesHtml()}
       ${stationSourceHtml()}
       ${contactLineHtml()}
@@ -1514,7 +1531,13 @@ function renderPanel(): void {
     .join('')
 
   panelBody.innerHTML = `
-    ${s || data.tamura ? '' : '<div class="check-preview-band">プレビュー — 作成中のデータを表示しています</div>'}
+    ${
+      data.shared
+        ? `<div class="check-preview-band">このページは、リンクに入っているデータを表示しています${data.shared.by ? `（作成：${esc(data.shared.by)}）` : ''}。くわしくは作成元にお問い合わせください</div>`
+        : s || data.tamura
+          ? ''
+          : '<div class="check-preview-band">プレビュー — 作成中のデータを表示しています</div>'
+    }
     ${noticeBands}
     ${areaChips}
     ${nowCard}
@@ -1582,9 +1605,17 @@ function onSearchAction(btn: HTMLElement): void {
 
 /** プレビュー（#preview）の、上の見出しとタブの名前。選んでいるエリアの名前で書く */
 function setPreviewHeading(): void {
+  if (data.shared) return setSharedHeading()
   const name = area.name || '作成中のサービス'
   sub.textContent = `${data.view.agencyName ? data.view.agencyName + ' ' : ''}「${name}」のプレビュー`
   document.title = `うちから乗れる？ — ${name}（プレビュー）`
+}
+
+/** リンクのデータ（#d=）の、上の見出しとタブの名前。選んでいるエリアの名前で書く（textContent と title なので、HTML にはならない） */
+function setSharedHeading(): void {
+  const name = area.name || 'デマンド交通'
+  sub.textContent = `${data.view.agencyName ? data.view.agencyName + ' ' : ''}「${name}」`
+  document.title = `うちから乗れる？ — ${name}`
 }
 
 async function main(): Promise<void> {
@@ -1602,6 +1633,27 @@ async function main(): Promise<void> {
     data = { view: normalizeView(p.view), notices: p.notices }
     area = data.view.areas[0]
     setPreviewHeading()
+  } else if (isShareHash(location.hash)) {
+    // リンクに入っているデータ。読めなければ（途中で切れている・形が違う・大きすぎる）、何も表示せず、その旨だけを出す
+    const sv = await decodeShare(location.hash)
+    let view: FlexView | null = null
+    try {
+      if (sv) view = normalizeView(readFlexFiles(buildFlexFiles(sv)))
+    } catch {
+      view = null
+    }
+    if (!sv || !view || view.areas.length === 0) {
+      sub.textContent = SHARE_BROKEN_TEXT
+      // 地図は出さないので、地図の上の案内（「乗りたい場所を押してください」）も消す
+      document.getElementById('map-hint')?.setAttribute('hidden', '')
+      panelBody.innerHTML = `<section class="check-card">
+        <p class="check-big">${SHARE_BROKEN_TEXT}。</p>
+      </section>`
+      return
+    }
+    data = { view, notices: sv.notices, shared: { by: sv.feedPublisherName.trim() || sv.agency.name.trim() } }
+    area = data.view.areas[0]
+    setSharedHeading()
   } else if (location.hash === '#tamura') {
     // 実例（田村市）。作成画面の「実例（田村市）」と同じデータを、プレビューと同じ道筋（書き出し → 読み込み）で表示する
     data = { view: normalizeView(readFlexFiles(buildFlexFiles(tamuraService()))), tamura: true }
@@ -1840,3 +1892,8 @@ function fitAll(): void {
 }
 
 void main()
+
+// 開いたまま、# の後ろだけが別のリンク（#d=…）に変わったとき（アドレスの欄に貼ったときなど）は、読み込み直して、そのデータを表示する
+window.addEventListener('hashchange', () => {
+  if (isShareHash(location.hash)) location.reload()
+})

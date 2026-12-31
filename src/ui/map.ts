@@ -17,6 +17,11 @@ let lDraft: L.Polyline | null = null
 let lDraftVertices: L.CircleMarker[] = []
 const lLayers = L.layerGroup()
 
+/** Leaflet の bindTooltip は、渡した文字をそのまま HTML として扱う。名前（リンクから読み込んだものもある）は、これを通して渡す */
+function esc(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
 // Google 側（型は any。@types を増やさない）
 /* eslint-disable @typescript-eslint/no-explicit-any */
 let gmap: any = null
@@ -210,7 +215,7 @@ function renderLeaflet(): void {
         ? { color: areaColor(i), weight: 3, fillOpacity: 0.16 }
         : { color: areaColor(i), weight: 1.5, dashArray: '4 5', fillOpacity: 0.05 },
     )
-      .bindTooltip(area.routeName || area.zone.name, { permanent: false })
+      .bindTooltip(esc(area.routeName || area.zone.name), { permanent: false })
       .addTo(lLayers)
   })
 
@@ -230,7 +235,7 @@ function renderLeaflet(): void {
   // 乗降場所（編集中のエリアのもの）
   for (const st of activeArea().stops) {
     L.circleMarker([st.lat, st.lon], { radius: 8, color: '#4a80e0', weight: 3, fillColor: '#fff', fillOpacity: 1 })
-      .bindTooltip(st.name, { permanent: true, direction: 'top', offset: [0, -8], className: 'stop-label' })
+      .bindTooltip(esc(st.name), { permanent: true, direction: 'top', offset: [0, -8], className: 'stop-label' })
       .addTo(lLayers)
   }
 }

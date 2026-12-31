@@ -15,7 +15,8 @@ import { clearDraft, emptyService } from '../draft'
 import { getState, setState, subscribe, updateArea, updateService } from '../state'
 import { areaColor } from '../areaColors'
 import { ENTRY_NOTICE, contactLineHtml } from '../viewText'
-import { PATTERN_LABEL, type Agency, type DemandArea, type OperationPattern, type ScreenIssue } from '../types'
+import { PATTERN_LABEL, type Agency, type DemandArea, type DemandService, type OperationPattern, type ScreenIssue } from '../types'
+import { SHARE_PREFIX, ShareError, encodeShare } from '../shareLink'
 import { fitToAll, fitToService } from './map'
 import { LOGO_SVG, showIntro } from './intro'
 import { confirmLoadSample } from './loadSample'
@@ -95,7 +96,14 @@ let overlayRoot: HTMLElement
  */
 let keepFields = false
 /** 検証結果（state の issues）で中身が変わるところ：手順のチップ、「確かめて出す」の見出しの印、検証結果、下の帯の文 */
-const ISSUE_PARTS = ['.steps', '#sec-export > .card-head', '#issues-slot', '.actionbar .status']
+const ISSUE_PARTS = ['.steps', '#sec-export > .card-head', '#issues-slot', '#share-slot', '.actionbar .status']
+
+/**
+ * 「住民に見せるリンクを作る」で作ったリンク（src/shareLink.ts）。作ったときの入力（service）を覚えておき、
+ * 入力が変わったら出さない（古いリンクを見せないため。入力は、変わるたびに新しいオブジェクトになる）。
+ * view・edit が無いのは、作れなかったとき（why＝この入力では作れない理由。空なら、このブラウザでは作れない）
+ */
+let share: { service: DemandService; view?: string; edit?: string; why?: string } | null = null
 
 /**
  * 入力欄を作り直さずに、ISSUE_PARTS だけを、描き直した HTML のものに差し替える。
@@ -428,6 +436,8 @@ function render(): void {
         <li><strong>公開する</strong>：町のホームページに zip を置くか、公共交通オープンデータセンターや GTFSデータリポジトリに、GTFS-Flex を載せられるか相談してください。</li>
         <li><strong>住民に知らせる</strong>：チラシ（A4）を印刷して配れます。
           <a data-act="flyer" class="btn" href="flyer.html#preview" target="_blank" rel="noopener">チラシ（A4）を印刷する</a></li>
+        <li><strong>住民に見せるリンクを作る</strong>
+          <div class="share" id="share-slot">${renderShare(sv)}</div></li>
       </ol>
     </div>
     <div class="export-extra">
@@ -449,6 +459,30 @@ function render(): void {
   `
   if (keepFields && patchIssueParts(html)) return
   panelRoot.innerHTML = html
+}
+
+// 「住民に見せるリンクを作る」の中身。作る前はボタン、作ったあとはリンク・長さ・注意の文と、小さく「別の端末で続きを直すリンク」
+function renderShare(sv: DemandService): string {
+  if (share && share.service !== sv) share = null
+  if (!share) return `<button type="button" data-act="share-make" class="secondary small">リンクを作る</button>`
+  if (!share.view || !share.edit) {
+    return `<p class="hint">${share.why ? `この入力のままでは、リンクを作れません。${esc(share.why)}。` : 'このブラウザでは、リンクを作れません。'}</p>`
+  }
+  const n = share.view.length
+  return `
+    <div class="share-row">
+      <input id="share-view" readonly value="${esc(share.view)}" aria-label="住民に見せるリンク">
+      <button type="button" data-act="share-copy" data-copy="share-view" class="secondary small">コピーする</button>
+    </div>
+    <p class="hint">リンクの長さ：${n.toLocaleString('ja-JP')}文字${n > 1000 ? '。長いので、QRコードには向きません。ホームページなどに貼って使ってください' : ''}</p>
+    <p class="hint">データを直したら、リンクも作り直して、貼りかえてください</p>
+    <div class="share-edit">
+      <span>別の端末で続きを直すリンク</span>
+      <div class="share-row">
+        <input id="share-edit" readonly value="${esc(share.edit)}" aria-label="別の端末で続きを直すリンク">
+        <button type="button" data-act="share-copy" data-copy="share-edit" class="secondary small">コピーする</button>
+      </div>
+    </div>`
 }
 
 function statusClass(issues: ScreenIssue[] | null): string {
@@ -764,6 +798,47 @@ function onClick(e: Event): void {
       downloadBytes(buildZip(files), `${sv.agency.id || sv.areas[0]?.routeId || 'gtfs-flex'}.zip`)
       // zip を出したあと、何をすればよいか（「このあと、すること」）まで画面を動かして見せる
       panelRoot.querySelector('#next-steps')?.scrollIntoView({ block: 'start' })
+      break
+    }
+    case 'share-make': {
+      // エラーがあるときは作れない（zip と同じ検査）
+      const { issues } = checkService(sv)
+      if (issues.some((i) => i.level === 'error')) {
+        setState({ issues })
+        panelRoot.querySelector('#sec-export')?.scrollIntoView({ block: 'start' })
+        return
+      }
+      const page = (name: string): string => new URL(name, location.href).href
+      void encodeShare(sv)
+        .then(
+          (d) => {
+            share = { service: sv, view: page('check.html') + SHARE_PREFIX + d, edit: page('index.html') + SHARE_PREFIX + d }
+          },
+          (e: unknown) => {
+            share = { service: sv, why: e instanceof ShareError ? e.message : '' }
+          },
+        )
+        .then(() => {
+          // 描き直す（検証結果も出す）。入力がそのあいだに変わっていたら、リンクは出ない
+          setState({ issues: getState().service === sv ? issues : null })
+          panelRoot.querySelector('#share-slot')?.scrollIntoView({ block: 'nearest' })
+        })
+      break
+    }
+    case 'share-copy': {
+      const input = panelRoot.querySelector<HTMLInputElement>(`#${btn.dataset.copy}`)
+      if (!input) break
+      // コピーできなかったときも、リンクを選んだ状態にして、手でコピーできるようにする
+      input.select()
+      void navigator.clipboard?.writeText(input.value).then(
+        () => {
+          btn.textContent = 'コピーしました'
+          setTimeout(() => {
+            if (btn.isConnected) btn.textContent = 'コピーする'
+          }, 2000)
+        },
+        () => {},
+      )
       break
     }
     case 'preview':
