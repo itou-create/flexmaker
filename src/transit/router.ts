@@ -10,6 +10,9 @@
 //
 // 出すのは「到着が早い順に、乗り換え回数が少ないものだけ」（パレート）最大3件。
 // 予約の締切（当日◯分前・前日◯時）も見て、間に合わない便は使わない。
+//
+// デマンド交通の時間帯は、すき間なく続いていて予約の締切も同じものを、つなげて1つとして扱う（timetable.ts の addFlexView。
+// 決まりは joinWindows.ts）。同じデマンド交通（同じエリア）から同じデマンド交通への乗りかえは、案内に出さない（2026-12-31）。
 
 import type { ViewBooking } from '../gtfs/flexReader.ts'
 import {
@@ -340,6 +343,14 @@ export function search(tt: Timetable, origin: Pt, dest: Pt, opts: SearchOptions)
   function finish(legs: Leg[], arr: number): void {
     const rides = legs.filter((l) => l.kind !== 'walk').length
     if (rides === 0) return
+    // 同じデマンド交通（同じエリア）を続けて2回乗る経路は、案内に出さない。乗るところ（下の「2. デマンド交通」）で外してあるので、
+    // ここに来ることは無いはずだが、出す直前にもう一度確かめる
+    let prevRide: Leg | undefined
+    for (const l of legs) {
+      if (l.kind === 'walk') continue
+      if (l.kind === 'flex' && prevRide?.kind === 'flex' && prevRide.flex === l.flex) return
+      prevRide = l
+    }
     // 乗る停留所・降りる停留所を、歩く距離の短いほうへ（手前の駅まで歩かせない）。先に乗る側、そのあと降りる側
     boardNearer(legs)
     arr = alightNearer(legs, arr)
@@ -356,6 +367,15 @@ export function search(tt: Timetable, origin: Pt, dest: Pt, opts: SearchOptions)
     labels[k] = labels[k - 1].slice()
     const newMarked = new Set<number>()
     const buffer = (prev: Label): number => (prev.kind === 'access' || prev.kind === 'walk' ? 0 : TRANSFER_SEC)
+    /**
+     * その停留所に、どのデマンド交通で着いたか（tt.flex の添字。デマンド交通でなければ -1）。
+     * デマンド交通で着いたあと歩いて移った停留所も、そのデマンド交通で着いたものとして数える
+     */
+    const arrivedByFlex = (label: Label): number => {
+      let cur: Label | undefined = label
+      for (let guard = 0; cur && cur.kind === 'walk' && guard < 8; guard++) cur = labels[cur.round][cur.prevStop]
+      return cur && cur.kind === 'flex' ? cur.flex! : -1
+    }
 
     // 1. 時刻の決まった便
     const queue = new Map<number, number>()
@@ -395,7 +415,12 @@ export function search(tt: Timetable, origin: Pt, dest: Pt, opts: SearchOptions)
       for (const s of marked) {
         if (!pickupAt[fi].has(s)) continue
         const prev = labels[k - 1][s]
-        if (prev) boards.push({ time: prev.time + buffer(prev), fromStop: s, pt: ptOf(s) })
+        if (!prev) continue
+        // 同じデマンド交通（同じエリア）で着いた停留所からは、もう一度同じデマンド交通に乗らない（途中で乗りかえさせない）。
+        // 続けて乗れるなら、乗った場所から1回で行ける。時間帯の都合で1回では行けないとき（締切の違う時間帯の境目・
+        // 時間帯のすき間をまたぐ）も、途中の停留所で降りて乗り直す案内は出さない
+        if (arrivedByFlex(prev) === fi) continue
+        boards.push({ time: prev.time + buffer(prev), fromStop: s, pt: ptOf(s) })
       }
       if (k === 1 && originZoneFlex.has(fi)) boards.push({ time: opts.depSec, fromStop: -1, pt: origin })
       if (boards.length === 0) return

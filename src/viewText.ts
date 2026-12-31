@@ -2,6 +2,7 @@
 // GTFS の項目名は出さない（CLAUDE.md 設計原則1）。
 
 import type { ViewArea } from './gtfs/flexReader.ts'
+import { deadlineKey, joinWindows } from './joinWindows.ts'
 
 const DAY_NAMES = ['月', '火', '水', '木', '金', '土', '日']
 
@@ -35,27 +36,22 @@ export function isSamplePhone(phone: string): boolean {
  * 「いつ走っている？」に出す時間帯（住民ページ・チラシ・待合所の画面）。
  * すき間なく続く時間帯（8:00〜9:00、9:00〜10:00 …）は、つなげて「8:00〜17:00」と出す。
  * 続いていても、予約の締切が違う時間帯（朝の便だけ前の日まで、など）は、つなげない。
- * これは表示だけの話で、データ（zip）と、予約の締切の判定（bookingNow・乗りつぎ検索）は、時間帯1つずつのまま。
+ * つなげる決まりは joinWindows.ts の1か所で、乗りつぎ検索も同じ決まりで時間帯をつなげて調べる。
+ * データ（zip）と、「いま予約できる？」の判定（bookingNow）は、時間帯1つずつのまま。
  */
 export function windowsText(a: ViewArea): string {
   const min = (t: string): number => {
     const m = /^(\d{1,2}):(\d{2})/.exec(t)
     return m ? Number(m[1]) * 60 + Number(m[2]) : NaN
   }
-  /** その時間帯の予約の締切（種類・何分前・何日前・何時まで）。同じなら同じ文字になる */
-  const deadline = (w: ViewArea['windows'][number]): string => {
-    const b = w.booking ?? a.booking
-    return b ? [b.type, b.durationMin ?? '', b.startDay ?? '', b.lastDay ?? '', b.lastTime ?? ''].join('|') : ''
-  }
   // 早い順に並べてから、前の時間帯の終わりと、次の時間帯の始まりが同じで、締切も同じものをつなげる
-  const sorted = a.windows.map((w, i) => ({ w, i })).sort((x, y) => (min(x.w.start) - min(y.w.start)) || x.i - y.i)
-  const out: { start: string; end: string; deadline: string }[] = []
-  for (const { w } of sorted) {
-    const last = out[out.length - 1]
-    if (last && min(last.end) === min(w.start) && last.deadline === deadline(w)) last.end = w.end
-    else out.push({ start: w.start, end: w.end, deadline: deadline(w) })
-  }
-  return out.map((w) => `${w.start}〜${w.end}`).join('、')
+  const groups = joinWindows(
+    a.windows,
+    (w) => min(w.start),
+    (w) => min(w.end),
+    (w) => deadlineKey(w.booking ?? a.booking),
+  )
+  return groups.map((g) => `${g[0].start}〜${g[g.length - 1].end}`).join('、')
 }
 
 // ── 問い合わせ先（応募規約24：作品の問い合わせ先を記載し、データ提供者へ直接問い合わせがいかないようにする）──

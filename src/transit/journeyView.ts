@@ -71,16 +71,16 @@ function sameBooking(a: ViewBooking | undefined, b: ViewBooking | undefined): bo
   return bookingRuleText(a) === bookingRuleText(b)
 }
 
-/** 時間帯を「7:00〜18:30」に。続いている時間帯（6:30〜7:30 と 7:30〜18:30）は1つにまとめる */
+/**
+ * 時間帯を「8:00〜17:00」に（「この日に乗れる時間」）。渡される時間帯は、時刻表に入れるときに、すき間なく続いていて
+ * 予約の締切も同じものを、もうつなげてある（timetable.ts の addFlexView。「いつ走っている？」と同じ決まり）。
+ * ここでは、それ以上つなげない。締切の違う時間帯（6:30〜8:00 は前の日まで、8:00〜17:00 は当日）は、分けたまま出す
+ */
 function windowsText(ws: { start: number; end: number }[]): string {
-  const sorted = [...ws].sort((a, b) => a.start - b.start)
-  const merged: { start: number; end: number }[] = []
-  for (const w of sorted) {
-    const last = merged[merged.length - 1]
-    if (last && w.start <= last.end) last.end = Math.max(last.end, w.end)
-    else merged.push({ start: w.start, end: w.end })
-  }
-  return merged.map((w) => `${fmtTime(w.start)}〜${fmtTime(w.end)}`).join('、')
+  return [...ws]
+    .sort((a, b) => a.start - b.start)
+    .map((w) => `${fmtTime(w.start)}〜${fmtTime(w.end)}`)
+    .join('、')
 }
 
 /**

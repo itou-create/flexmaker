@@ -9,6 +9,7 @@
 
 import { parseCsv } from '../gtfs/csv.ts'
 import type { FlexView, ViewBooking } from '../gtfs/flexReader.ts'
+import { deadlineKey, joinWindows } from '../joinWindows.ts'
 
 export type Rings = [number, number][][]
 
@@ -55,6 +56,11 @@ export interface TPattern {
   trips: TTrip[]
 }
 
+/**
+ * デマンド交通に乗れる時間帯（0時からの秒）。データの時間帯を、joinWindows の決まり（すき間なく続いていて、予約の締切も同じ）で
+ * つなげたもの。白鷹町の 8:00〜9:00、9:00〜10:00 … は、8:00〜17:00 の1つになる。booking は、つなげた先頭の時間帯の決まり
+ * （つなげるのは締切が同じものだけなので、締切の判定と案内の文は、どの時間帯の決まりでも同じになる）
+ */
 export interface TWindow {
   start: number
   end: number
@@ -440,14 +446,22 @@ export function addFlexView(tt: Timetable, view: FlexView, source: Omit<TSource,
   for (const a of view.areas) {
     const pickupStops = a.board.stops.map((s) => addStop(tt, feed, s.id, s.name, s.lat, s.lon))
     const dropStops = a.alight.stops.map((s) => addStop(tt, feed, s.id, s.name, s.lat, s.lon))
-    const windows: TWindow[] = []
+    const parts: TWindow[] = []
     for (const w of a.windows) {
       const start = parseTime(w.start)
       const end = parseTime(w.end)
       if (start === undefined || end === undefined) continue
-      windows.push({ start, end, booking: w.booking })
+      parts.push({ start, end, booking: w.booking })
     }
-    if (windows.length === 0) continue
+    if (parts.length === 0) continue
+    // すき間なく続いていて、予約の締切も同じ時間帯は、つなげて1つとして扱う（「いつ走っている？」の表示と同じ決まり）。
+    // 時間帯の境目をまたぐ移動（11:44 に乗って 12:09 に着く、など）を、1回の乗車として調べられるようにする。データ（zip）は変えない
+    const windows: TWindow[] = joinWindows(
+      parts,
+      (w) => w.start,
+      (w) => w.end,
+      (w) => deadlineKey(w.booking ?? a.booking),
+    ).map((g) => ({ start: g[0].start, end: g[g.length - 1].end, booking: g[0].booking }))
     const fi = tt.flex.length
     tt.flex.push({
       feed,
