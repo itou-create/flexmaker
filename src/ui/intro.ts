@@ -5,6 +5,7 @@ import { exampleService } from '../gtfs/example'
 import { setState } from '../state'
 import { fitToService } from './map'
 import { confirmLoadSample } from './loadSample'
+import { ENTRY_NOTICE } from '../viewText'
 
 let root: HTMLElement
 
@@ -104,5 +105,6 @@ function render(): void {
     </div>
     <p class="intro-note">入力したデータはこの端末の中だけで処理され、どこにも送られません。</p>
     <p class="intro-note"><a href="check.html#tamura" target="_blank" rel="noopener">住民向けページを見る</a>（実例：田村市「田村らくらくタクシー」。このツールで作成したデータです）</p>
+    <p class="intro-note">${ENTRY_NOTICE}</p>
   </div>`
 }

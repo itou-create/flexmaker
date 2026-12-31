@@ -14,7 +14,7 @@ import { zoneFromGeojson } from '../gtfs/geo'
 import { clearDraft, emptyService } from '../draft'
 import { getState, setState, subscribe, updateArea, updateService } from '../state'
 import { areaColor } from '../areaColors'
-import { contactLineHtml } from '../viewText'
+import { ENTRY_NOTICE, contactLineHtml } from '../viewText'
 import { PATTERN_LABEL, type Agency, type DemandArea, type OperationPattern, type ScreenIssue } from '../types'
 import { fitToAll, fitToService } from './map'
 import { LOGO_SVG, showIntro } from './intro'
@@ -434,6 +434,7 @@ function render(): void {
       <button type="button" data-act="reset" class="secondary small">入力を白紙に戻す</button>
     </div>
     <p class="note">入力はこの端末に自動保存されます（次に開いたとき続きから）。ここでの検査は簡易なものです。本番のデータは MobilityData の正規バリデータにもかけてください。</p>
+    <p class="note">${ENTRY_NOTICE}</p>
   </section>
   <footer class="panel-foot">${contactLineHtml()}</footer>
   </div>

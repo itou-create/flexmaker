@@ -16,7 +16,7 @@ import { buildFlexFiles } from './gtfs/flexWriter'
 import { tamuraService } from './gtfs/tamura.ts'
 import { loadPreview } from './preview'
 import { areaColor } from './areaColors'
-import { CONTACT_URL, bookingText, contactLineHtml, daysText, windowsText } from './viewText'
+import { CONTACT_URL, ENTRY_NOTICE_SHORT, bookingText, contactLineHtml, daysText, windowsText } from './viewText'
 import { bookingNow, runsOn } from './bookingNow'
 import { getGoogleMapsKey } from './mapsKey'
 import { createGoogleMap, gapi } from './gmaps'
@@ -1464,6 +1464,7 @@ function renderPanel(): void {
       ${fixedSourcesHtml()}
       ${stationSourceHtml()}
       ${contactLineHtml()}
+      <p>${ENTRY_NOTICE_SHORT}</p>
     </footer>`
     : s
     ? `<footer class="check-foot">
@@ -1472,12 +1473,14 @@ function renderPanel(): void {
       ${fixedSourcesHtml()}
       ${stationSourceHtml()}
       ${contactLineHtml()}
+      <p>${ENTRY_NOTICE_SHORT}</p>
     </footer>`
     : `<footer class="check-foot">
       <p>これは作成画面で入力中のデータのプレビューです。保存も公開もされていません。内容を直すときは、作成画面のタブに戻ってください。</p>
       ${fixedSourcesHtml()}
       ${stationSourceHtml()}
       ${contactLineHtml()}
+      <p>${ENTRY_NOTICE_SHORT}</p>
     </footer>`
 
   // エリア（路線）が複数あるときは、色分けの凡例を兼ねたチップで切り替えられるようにする

@@ -33,6 +33,15 @@ export function windowsText(a: ViewArea): string {
 export const CONTACT_URL = 'https://github.com/itou-create/flexmaker/issues'
 export const CONTACT_LABEL = 'このページについてのお問い合わせ'
 
+/** 応募作品であることの注意書き。作成画面の最初の画面のいちばん下と、「7 確かめて出す」に出す（ほかの説明と同じ見た目で） */
+export const ENTRY_NOTICE =
+  'このアプリは、公共交通オープンデータチャレンジ2026 の応募作品です。予告なく公開を終えることがあります。' +
+  '入力した内容は、この端末のこのブラウザの中にだけ保存されます。ブラウザのデータを消すと無くなるので、できあがったら zip を保存してください。' +
+  'zip をこのアプリに読み込んで、続きから直すことはできません。'
+
+/** 住民ページのいちばん下に、小さく出す1行 */
+export const ENTRY_NOTICE_SHORT = '応募作品のため、予告なく公開を終えることがあります。'
+
 /** 末尾に置く1行。印刷・モニタ向け（flyer / signage）は URL を文字で見せる */
 export function contactLineHtml(opts: { showUrl?: boolean } = {}): string {
   const text = opts.showUrl ? CONTACT_URL.replace(/^https:\/\//, '') : 'GitHub の Issues へ'
