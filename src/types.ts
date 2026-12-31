@@ -135,3 +135,19 @@ export interface ValidationIssue {
   file: string
   message: string
 }
+
+/**
+ * 画面に出す検証結果の1件。ファイルの検査結果（ValidationIssue）を、担当者に分かる言葉にまとめ直したもの
+ * （src/gtfs/screenIssues.ts）。同じ原因のエラーは1件にまとまる。
+ */
+export interface ScreenIssue {
+  level: 'error' | 'warning'
+  /** 画面の言葉の文。「◯◯エリア：区域がまだ描かれていません。」のように、どのエリアのどの欄かを書く */
+  text: string
+  /** 押したときに切り替えるエリア（service.areas の添字）。画面の言葉に直せなかったものには無い */
+  area?: number
+  /** 押したときに画面が動く先（パネルの中の要素の id）。画面の言葉に直せなかったものには無い */
+  target?: string
+  /** まとめた元の検査結果（ファイル名と、いままでの文）。画面では小さい「くわしく」の中に出す */
+  details: ValidationIssue[]
+}

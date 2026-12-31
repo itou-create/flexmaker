@@ -1,6 +1,6 @@
 // 単純なストア。フレームワーク無しで足りる規模。
 
-import type { DemandArea, DemandService, ValidationIssue } from './types'
+import type { DemandArea, DemandService, ScreenIssue } from './types'
 
 export type MapMode = 'none' | 'zone' | 'stop'
 
@@ -11,7 +11,8 @@ export interface AppState {
   mapMode: MapMode
   /** 描画途中の区域の頂点（[lng, lat]） */
   draftPolygon: [number, number][]
-  issues: ValidationIssue[] | null
+  /** 検証結果（画面の言葉にまとめたもの）。まだ検証していない・入力を変えたあとは null */
+  issues: ScreenIssue[] | null
 }
 
 type Listener = (s: AppState) => void

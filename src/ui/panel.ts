@@ -6,7 +6,7 @@ import { buildFlexFiles, emptyArea, needsStops, needsZone } from '../gtfs/flexWr
 import { readFlexFiles } from '../gtfs/flexReader.ts'
 import { exampleService } from '../gtfs/example'
 import { tamuraService } from '../gtfs/tamura.ts'
-import { validateFlexFiles } from '../gtfs/validate'
+import { checkService } from '../gtfs/screenIssues.ts'
 import { buildZip, downloadBytes } from '../gtfs/zip'
 import { savePreview } from '../preview'
 import { zoneFromGeojson } from '../gtfs/geo'
@@ -14,7 +14,7 @@ import { clearDraft, emptyService } from '../draft'
 import { getState, setState, subscribe, updateArea, updateService } from '../state'
 import { areaColor } from '../areaColors'
 import { contactLineHtml } from '../viewText'
-import { PATTERN_LABEL, type Agency, type DemandArea, type OperationPattern, type ValidationIssue } from '../types'
+import { PATTERN_LABEL, type Agency, type DemandArea, type OperationPattern, type ScreenIssue } from '../types'
 import { fitToAll, fitToService } from './map'
 import { LOGO_SVG, showIntro } from './intro'
 import { confirmLoadSample } from './loadSample'
@@ -66,7 +66,7 @@ interface Step {
 }
 
 // 手順の進み具合。番号は本当に順番があるので使う。進み具合は編集中のエリアについて見る。
-function steps(agency: Agency, a: DemandArea, issues: ValidationIssue[] | null): Step[] {
+function steps(agency: Agency, a: DemandArea, issues: ScreenIssue[] | null): Step[] {
   const b = a.bookingRule
   const zoneNeeded = needsZone(a.pattern)
   const stopsNeeded = needsStops(a.pattern)
@@ -406,12 +406,12 @@ function render(): void {
   `
 }
 
-function statusClass(issues: ValidationIssue[] | null): string {
+function statusClass(issues: ScreenIssue[] | null): string {
   if (!issues) return ''
   return issues.some((i) => i.level === 'error') ? 'ng' : 'ok'
 }
 
-function statusText(issues: ValidationIssue[] | null): string {
+function statusText(issues: ScreenIssue[] | null): string {
   if (!issues) return '検証してから出力します'
   const e = issues.filter((i) => i.level === 'error').length
   const w = issues.filter((i) => i.level === 'warning').length
@@ -420,7 +420,9 @@ function statusText(issues: ValidationIssue[] | null): string {
   return '問題ありません。出力できます'
 }
 
-function renderIssues(issues: ValidationIssue[] | null): string {
+// 検証結果。1件ごとに、画面の言葉の文（押すと、そのエリアに切り替わって直す欄まで動く）と、小さい「くわしく」
+// （まとめた元の検査結果。ファイル名と英語の項目名は、ここにだけ出す）。文は src/gtfs/screenIssues.ts が作る
+function renderIssues(issues: ScreenIssue[] | null): string {
   if (!issues) return ''
   if (issues.length === 0) {
     return `<div class="result"><p class="ok"><span aria-hidden="true">✓</span><span>ここで確認できる範囲では問題ありません。</span></p></div>`
@@ -430,10 +432,18 @@ function renderIssues(issues: ValidationIssue[] | null): string {
     <div class="result">
       ${errors.length ? `<p class="ng-head">エラー ${errors.length} 件。このままでは仕様違反になるので、出力を止めています。</p>` : ''}
       <ul class="issues">${issues
-        .map(
-          (i) =>
-            `<li class="${i.level}"><span class="lvl">${i.level === 'error' ? 'エラー' : '警告'}</span><span><code>${esc(i.file)}</code>${esc(i.message)}</span></li>`,
-        )
+        .map((i) => {
+          // 画面の言葉に直せたものは、押すと直す欄へ動く。元の文（ファイル名と英語の項目名）は「くわしく」の中にたたむ。
+          // 直せなかったものは、元の文しか手がかりが無いので、「くわしく」を開いたままにして見せる
+          const known = i.target !== undefined && i.area !== undefined
+          const text = known
+            ? `<button type="button" class="issue-go" data-act="issue-goto" data-area="${i.area}" data-target="${esc(i.target!)}">${esc(i.text)}</button>`
+            : `<span>${esc(i.text)}</span>`
+          const more = `<details class="issue-more"${known ? '' : ' open'}><summary>くわしく</summary>${i.details
+            .map((d) => `<p><code>${esc(d.file)}</code>${esc(d.message)}</p>`)
+            .join('')}</details>`
+          return `<li class="${i.level}"><span class="lvl">${i.level === 'error' ? 'エラー' : '警告'}</span><div class="issue-body">${text}${more}</div></li>`
+        })
         .join('')}</ul>
     </div>`
 }
@@ -572,6 +582,18 @@ function onClick(e: Event): void {
       el?.scrollIntoView({ block: 'start' })
       break
     }
+    case 'issue-goto': {
+      // 検証結果の文を押した：そのエリアに切り替え（エリアのチップを押したときと同じ）、直す欄まで動く（goto と同じ動き）。
+      // 入力欄が相手のときは、その欄の行（時間帯の1行、ラベルつきの欄）の頭に合わせる
+      const i = Number(btn.dataset.area)
+      if (i !== st.activeArea && sv.areas[i]) {
+        setState({ activeArea: i, mapMode: 'none', draftPolygon: [] })
+        fitToService()
+      }
+      const el = panelRoot.querySelector<HTMLElement>(`#${btn.dataset.target}`)
+      ;(el?.closest<HTMLElement>('ul.windows > li, .field') ?? el)?.scrollIntoView({ block: 'start' })
+      break
+    }
     case 'load-example':
       if (!confirmLoadSample()) break
       setState({ service: exampleService(), activeArea: 0, draftPolygon: [], mapMode: 'none', issues: null })
@@ -670,12 +692,11 @@ function onClick(e: Event): void {
       break
     }
     case 'validate':
-      setState({ issues: validateFlexFiles(buildFlexFiles(sv)) })
+      setState({ issues: checkService(sv).issues })
       panelRoot.querySelector('#sec-export')?.scrollIntoView({ block: 'start' })
       break
     case 'download': {
-      const files = buildFlexFiles(sv)
-      const issues = validateFlexFiles(files)
+      const { files, issues } = checkService(sv)
       setState({ issues })
       if (issues.some((i) => i.level === 'error')) {
         panelRoot.querySelector('#sec-export')?.scrollIntoView({ block: 'start' })
@@ -692,7 +713,7 @@ function onClick(e: Event): void {
       const view = readFlexFiles(buildFlexFiles(sv))
       if (view.areas.length === 0 || !savePreview(view, sv.notices)) {
         e.preventDefault()
-        setState({ issues: validateFlexFiles(buildFlexFiles(sv)) })
+        setState({ issues: checkService(sv).issues })
         panelRoot.querySelector('#sec-export')?.scrollIntoView({ block: 'start' })
         return
       }

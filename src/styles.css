@@ -519,6 +519,20 @@ button.x:hover { color: var(--ng); background: var(--ng-soft); transform: none; 
   font-size: 11px; background: rgba(255, 255, 255, 0.7);
   padding: 1px 6px; border-radius: 6px; margin-right: 4px;
 }
+/* 検証結果の1件：文は押せる（そのエリアの、直す欄まで動く）。ボタンの見た目は消して、下線つきの文にする */
+.issues .issue-body { min-width: 0; }
+.issues button.issue-go {
+  display: block; width: 100%;
+  font: inherit; font-weight: 700; color: inherit; text-align: left;
+  padding: 0; border: 0; border-radius: 4px; background: none; box-shadow: none;
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.issues button.issue-go:hover { background: none; transform: none; text-decoration-thickness: 2px; }
+.issues button.issue-go:active { transform: none; }
+/* 「くわしく」：まとめた元の検査結果（ファイル名と、英語の項目名が入った文）。小さく出す */
+.issues .issue-more { margin-top: 4px; font-size: 11px; }
+.issues .issue-more summary { width: fit-content; cursor: pointer; opacity: 0.8; }
+.issues .issue-more p { margin: 4px 0 0; line-height: 1.6; overflow-wrap: anywhere; }
 .note {
   margin: 12px 0 0; font-size: 12px; color: var(--muted);
 }
