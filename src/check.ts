@@ -36,7 +36,7 @@ import {
   type TStop,
 } from './transit/timetable.ts'
 import { rideFromStation, searchNextDays, viaStationNextDays, type Journey, type Leg, type Pt, type Station, type StationResult } from './transit/router.ts'
-import { buildRailNet, railLegShape, type RailLegShape, type RailNet } from './transit/railPath.ts'
+import { buildRailNet, railLegShape, railStopsPath, type RailLegShape, type RailNet } from './transit/railPath.ts'
 import { journeysHtml, noResultHtml, stationJourneyHtml, type StationArriveView } from './transit/journeyView.ts'
 import {
   ODPT_TOP_URL,
@@ -213,7 +213,8 @@ function loadStations(): Promise<Station[]> {
 }
 /**
  * 線路の形（同梱 public/data/rail-lines.json。scripts/build-rail-lines.mjs が国土数値情報の鉄道データから作る）。
- * 「途中までの案内」を出すときにだけ読む。読めなかったら null（鉄道などの区間は、いままでどおり直線で描く）
+ * 「途中までの案内」を出すときと、時刻表にある鉄道の便に走る道筋（shapes.txt）が無いときにだけ読む。
+ * 読めなかったら null（鉄道の区間は、いままでどおり直線で描く）
  */
 let railNetCache: Promise<RailNet | null> | null = null
 function loadRailNet(): Promise<RailNet | null> {
@@ -227,6 +228,11 @@ function loadRailNet(): Promise<RailNet | null> {
 }
 /** 鉄道などの区間（kind:'rail'）を、線路の形に沿って描くときの線（出発地〜最寄り駅と、最寄り駅〜範囲の中の駅）。無ければ1本の直線（legPts） */
 const railShapes = new WeakMap<Leg, RailLegShape>()
+/**
+ * 時刻表にある鉄道の便の区間（kind:'bus' で pattern.rail）を、線路の形に沿って描くときの線。
+ * 走る道筋（shapes.txt）が無い便にだけ入れる（addRailTracks）。無ければ、いままでどおり駅を結ぶ（legPath）
+ */
+const railTracks = new WeakMap<Leg, [number, number][]>()
 /** 駅と線路のデータの出典（stations.json・rail-lines.json の source と同じ内容。出典欄はデータを読む前から出すのでここにも持つ） */
 const STATIONS_SOURCE = {
   name: '国土数値情報（鉄道データ）2025年度版',
@@ -539,7 +545,7 @@ function renderGoogleMap(): void {
         }
       }
       if (part.kind === 'rail') {
-        // 鉄道など（時刻は調べていない）は、濃い灰色の実線に白い破線を重ねた、しま模様
+        // 鉄道など（途中までの案内の、時刻を調べていない区間と、時刻表にある鉄道の便）は、濃い灰色の実線に白い破線を重ねた、しま模様
         gLines.push(new g.maps.Polyline({ map: gmap, path, clickable: false, strokeColor: RAIL_LINE.color, strokeWeight: RAIL_LINE.weight, strokeOpacity: 1, zIndex: 6 }))
         gLines.push(
           new g.maps.Polyline({
@@ -675,7 +681,8 @@ function journeyMarks(j: { legs: Leg[] }): { lat: number; lon: number; n: number
       return
     }
     const pts = legPts(leg)
-    const color = leg.kind === 'bus' ? '#4a80e0' : '#b0416f'
+    // 路線バス＝青、時刻表にある鉄道の便＝鉄道などの線と同じ灰色がかった青、デマンド交通＝桃色
+    const color = leg.kind === 'bus' ? (leg.pattern.rail ? '#5b6b8c' : '#4a80e0') : '#b0416f'
     const [fromName, toName] =
       leg.kind === 'bus'
         ? [tt!.stops[leg.pattern.stops[leg.fromIdx]].name, tt!.stops[leg.pattern.stops[leg.toIdx]].name]
@@ -692,7 +699,7 @@ function journeyMarks(j: { legs: Leg[] }): { lat: number; lon: number; n: number
  * 「出発地〜最寄り駅」（歩く線）と「最寄り駅〜範囲の中の駅」（鉄道などの線）の2本になる。
  */
 interface MapPart {
-  /** 線の見た目。walk＝歩く（徒歩の区間と、出発地〜最寄り駅。駅への行き方は調べていない）／rail＝鉄道など／flex＝デマンド交通／bus＝路線バス */
+  /** 線の見た目。walk＝歩く（徒歩の区間と、出発地〜最寄り駅。駅への行き方は調べていない）／rail＝鉄道など（時刻表にある鉄道の便も、この線）／flex＝デマンド交通／bus＝路線バス */
   kind: 'walk' | 'rail' | 'flex' | 'bus'
   pts: [number, number][]
   /** 道路に沿わせるときの道順の種類（Google マップのときだけ使う）。沿わせない線（路線バス・鉄道など・100m 未満の歩く線）は null */
@@ -705,7 +712,9 @@ function mapParts(j: { legs: Leg[] }): MapPart[] {
   const out: MapPart[] = []
   for (const leg of j.legs) {
     if (leg.kind === 'bus') {
-      out.push({ kind: 'bus', pts: legPts(leg), road: null, color: readableRouteColor(leg.pattern.color) })
+      // 時刻表にある鉄道の便（routes.txt の route_type が鉄道）は、凡例の「鉄道など」と同じ、しま模様の線で描く
+      if (leg.pattern.rail) out.push({ kind: 'rail', pts: legPts(leg), road: null })
+      else out.push({ kind: 'bus', pts: legPts(leg), road: null, color: readableRouteColor(leg.pattern.color) })
       continue
     }
     if (leg.kind === 'rail') {
@@ -755,9 +764,13 @@ function readableRouteColor(hex: string | undefined): string {
   return `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`
 }
 
-/** 区間を地図に描くための [緯度, 経度] の列。バスは shapes があれば道路に沿う。鉄道などは線路の形があれば線路に沿う */
+/**
+ * 区間を地図に描くための [緯度, 経度] の列。路線バス・鉄道の便は、走る道筋（shapes）があればそれに沿う。
+ * 走る道筋の無い鉄道の便は、線路の形をたどれていれば（railTracks）線路に沿い、無ければ駅を結ぶ。
+ * 鉄道など（時刻表に無い区間）は、線路の形があれば線路に沿う
+ */
 function legPts(leg: Leg): [number, number][] {
-  if (leg.kind === 'bus') return legPath(tt!, leg.pattern, leg.trip, leg.fromIdx, leg.toIdx)
+  if (leg.kind === 'bus') return railTracks.get(leg) ?? legPath(tt!, leg.pattern, leg.trip, leg.fromIdx, leg.toIdx)
   // 鉄道などは、線路の形があれば「出発地〜最寄り駅」と「最寄り駅〜範囲の中の駅（線路に沿う）」をつないだ列
   // （地図に寄せる範囲に使う。描くときは mapParts で2本に分ける）
   if (leg.kind === 'rail') {
@@ -830,7 +843,7 @@ function renderLeafletMap(): void {
     for (const part of mapParts(j)) {
       const path = part.pts as L.LatLngExpression[]
       if (part.kind === 'rail') {
-        // 鉄道など（時刻は調べていない）は、濃い灰色の実線に白い破線を重ねた、しま模様
+        // 鉄道など（途中までの案内の、時刻を調べていない区間と、時刻表にある鉄道の便）は、濃い灰色の実線に白い破線を重ねた、しま模様
         lLines.push(L.polyline(path, { color: RAIL_LINE.color, weight: RAIL_LINE.weight, opacity: 1, lineCap: 'round', lineJoin: 'round' }).addTo(lmap))
         lLines.push(
           L.polyline(path, {
@@ -1066,6 +1079,7 @@ async function runSearch(): Promise<void> {
   renderMap()
   const j = journeys[0] ?? stationResult?.journey
   if (j) fitRoute(j)
+  void addRailTracks(t, journeys, seq)
   // 結果が欄の先頭に来るまで送る（スマホ＝地図のすぐ下、パソコン＝右の欄の先頭。幅に関係なく行う。
   // パソコンの大きい画面でも、結果は欄の下のほうに出て、送らないと見えない）。
   // 見つかったときは結果の一覧（.jr-list）の先頭、見つからなかったときは乗りつぎ検索のカード（.jr-card）の先頭
@@ -1076,6 +1090,24 @@ async function runSearch(): Promise<void> {
     const top = target.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop - 8
     panel.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
   }
+}
+
+/**
+ * 時刻表にある鉄道の便で、走る道筋（shapes.txt）が無いものを、線路の形（rail-lines.json）をたどった線にする。
+ * 結果は先に出しておき（駅を結んだ線）、線路の形が読めたら地図だけ描き直す。読めない・たどれない区間は、駅を結んだまま。
+ * 待っているあいだに別の検索に変わっていたら、何もしない。経路の探し方・時刻・所要時間には使わない
+ */
+async function addRailTracks(t: Timetable, js: Journey[], seq: number): Promise<void> {
+  const legs = js.flatMap((j) => j.legs).filter((l): l is Extract<Leg, { kind: 'bus' }> => l.kind === 'bus' && !!l.pattern.rail && !l.trip.shapeId)
+  if (legs.length === 0) return
+  const net = await loadRailNet()
+  if (!net || seq !== searchSeq) return
+  for (const leg of legs) {
+    const stops = leg.pattern.stops.slice(leg.fromIdx, leg.toIdx + 1).map((s): [number, number] => [t.stops[s].lat, t.stops[s].lon])
+    const r = railStopsPath(net, stops)
+    if (r.traced > 0) railTracks.set(leg, r.path)
+  }
+  renderMap()
 }
 
 /**

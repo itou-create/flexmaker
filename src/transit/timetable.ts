@@ -47,6 +47,8 @@ export interface TPattern {
   routeName: string
   color?: string
   textColor?: string
+  /** 鉄道の便か（routes.txt の route_type が鉄道。isRailRouteType）。案内の印を電車にし、地図の線を鉄道の線で描く */
+  rail?: boolean
   /** 停留所の添字（tt.stops） */
   stops: number[]
   /** 始発停留所の出発順 */
@@ -127,6 +129,18 @@ export function insideRings(lat: number, lon: number, rings: Rings): boolean {
     }
   }
   return inside
+}
+
+/**
+ * routes.txt の route_type が鉄道か。
+ * 0（路面電車）・1（地下鉄）・2（鉄道）・5（ケーブルカー）・7（鋼索鉄道）・12（モノレール）と、
+ * 細かい分け方の 100〜199（鉄道）・400〜499（都市の鉄道）・900〜999（路面電車）。それ以外（3＝バス など）は鉄道ではない
+ */
+export function isRailRouteType(routeType: string | undefined): boolean {
+  const t = (routeType ?? '').trim()
+  if (!/^\d+$/.test(t)) return false
+  const n = Number(t)
+  return n === 0 || n === 1 || n === 2 || n === 5 || n === 7 || n === 12 || (n >= 100 && n <= 199) || (n >= 400 && n <= 499) || (n >= 900 && n <= 999)
 }
 
 /** "7:05" / "07:05:00" / "25:10:00"（翌日）→ 秒。読めなければ undefined */
@@ -272,7 +286,7 @@ export function addFixedFeed(tt: Timetable, files: Record<string, string>, sourc
     addStop(tt, feed, r.stop_id, r.stop_name ?? '', lat, lon)
   }
 
-  const routes = new Map<string, { name: string; color?: string; textColor?: string }>()
+  const routes = new Map<string, { name: string; color?: string; textColor?: string; rail: boolean }>()
   for (const r of table('routes.txt')) {
     const short = (r.route_short_name ?? '').trim()
     const long = (r.route_long_name ?? '').trim()
@@ -280,6 +294,7 @@ export function addFixedFeed(tt: Timetable, files: Record<string, string>, sourc
       name: long && short ? `${short} ${long}` : long || short || r.route_id,
       color: r.route_color ? `#${r.route_color}` : undefined,
       textColor: r.route_text_color ? `#${r.route_text_color}` : undefined,
+      rail: isRailRouteType(r.route_type),
     })
   }
   const trips = new Map<string, { routeId: string; serviceId: string; headsign: string; shapeId?: string }>()
@@ -393,6 +408,7 @@ export function addFixedFeed(tt: Timetable, files: Record<string, string>, sourc
         routeName: route?.name ?? info.routeId,
         color: route?.color,
         textColor: route?.textColor,
+        rail: route?.rail || undefined,
         stops,
         trips: [],
       })
@@ -482,7 +498,7 @@ export function buildTransfers(tt: Timetable, maxM = 500): void {
 }
 
 /**
- * バス区間の道筋（[緯度, 経度] の列）。shapes があれば、乗る停留所と降りる停留所に
+ * 時刻の決まった便の区間（路線バス・鉄道）の道筋（[緯度, 経度] の列）。shapes があれば、乗る停留所と降りる停留所に
  * いちばん近い形状点の間を切り出す。無ければ途中の停留所を直線で結ぶ。
  */
 export function legPath(tt: Timetable, p: TPattern, trip: TTrip, fromIdx: number, toIdx: number): [number, number][] {

@@ -1,6 +1,8 @@
 // 線路の形（public/data/rail-lines.json。scripts/build-rail-lines.mjs が国土数値情報の鉄道データから作る）をたどって、
-// 「途中までの案内」の鉄道などの区間を、直線ではなく線路の形に沿った線にする（check.ts から使う）。
-// 時刻は扱わない。線は「線路の目安」で、実際に乗る路線を調べるものではない（いちばん短い道をたどるだけ）。
+// 鉄道の区間を、直線ではなく線路の形に沿った線にする（check.ts から使う）。使うのは2か所：
+//   - 「途中までの案内」の鉄道などの区間（railLegShape。時刻表が無く、乗る路線も調べていない。いちばん短い道をたどるだけ）
+//   - 時刻表にある鉄道の便で、走る道筋（shapes.txt）が無いもの（railStopsPath。その便が停まる駅を、順にたどる）
+// 時刻は扱わない。線は「線路の目安」。
 
 import type { Leg, Station } from './router.ts'
 import { distanceM } from './timetable.ts'
@@ -97,10 +99,11 @@ function nodesNear(net: RailNet, lat: number, lon: number): number[] {
 }
 
 /**
- * from のどれかの節点から to のどれかの節点まで、線路の上をたどっていちばん短い道（[緯度, 経度] の列）。
+ * from のどれかの節点から to のどれかの節点まで、線路の上をたどっていちばん短い道（path。[緯度, 経度] の列）と、
+ * 着いた節点（end）、たどった長さ（m。乗りかえの遠回りぶんを含む）。
  * つながっていなければ null。乗りかえは RAIL_TRANSFER_M の遠回りとして数える（buildRailNet で長さに足してある）
  */
-function shortest(net: RailNet, from: number[], to: number[]): [number, number][] | null {
+function shortest(net: RailNet, from: number[], to: number[]): { path: [number, number][]; end: number; m: number } | null {
   const n = net.nodes.length
   const dist = new Float64Array(n).fill(Infinity)
   const prev = new Int32Array(n).fill(-1)
@@ -172,7 +175,7 @@ function shortest(net: RailNet, from: number[], to: number[]): [number, number][
   parts.reverse()
   const out: [number, number][] = []
   for (const part of parts) for (let i = out.length > 0 ? 1 : 0; i < part.length; i++) out.push(part[i])
-  return out
+  return { path: out, end, m: dist[end] }
 }
 
 /** railLegShape の結果。2本の線は区間の向きの順（'to'：access → rail／'from'：rail → access）で、最寄り駅の位置でつながる */
@@ -215,7 +218,7 @@ export function railLegShape(net: RailNet, stations: Station[], leg: Extract<Leg
   }
   // 出発地にいちばん近い駅が、範囲の中の駅そのもの（たどる線路が無い）
   if (!nearSt || start.some((n) => goal.includes(n))) return null
-  const path = shortest(net, start, goal)
+  const path = shortest(net, start, goal)?.path
   if (!path || path.length < 2) return null
   // 線路の線は、最寄り駅の位置から範囲の中の駅の位置まで（駅の位置は、路線ごとの位置をまとめた1点。線路の端とは少しずれる）
   const rail: [number, number][] = [[nearSt.lat, nearSt.lon], ...path, [st.lat, st.lon]]
@@ -225,4 +228,55 @@ export function railLegShape(net: RailNet, stations: Station[], leg: Extract<Leg
   ]
   const station = `${nearSt.name}駅`
   return leg.stationEnd === 'to' ? { station, access, rail } : { station, access: access.reverse(), rail: rail.reverse() }
+}
+
+/**
+ * たどった道が、2つの駅の直線距離のこの倍数に、この長さ（m）を足したものより長ければ、たどれなかったことにする
+ * （別の路線を大回りした線を、その便の線として描かないため。となりの駅どうしなら、ふつうは 1.5 倍に収まる）
+ */
+const TRACE_MAX_RATIO = 3
+const TRACE_MAX_EXTRA_M = 1000
+
+/**
+ * 時刻表にある鉄道の便の区間を地図に描く線。便が停まる駅の位置（[緯度, 経度]。乗る駅から降りる駅まで、停まる順）を受けて、
+ * となりどうしの駅ごとに、線路の上をたどっていちばん短い道をつなぐ（走る道筋 shapes.txt が無い鉄道に使う）。
+ * たどれない区間（駅の近く RAIL_SNAP_M 以内に線路の形が無い・線路がつながっていない・たどった道が遠回りすぎる）は、
+ * いままでどおり、その2つの駅を直線で結ぶ。線の両端は、時刻表の駅の位置（乗る・降りる印の位置）に合わせる。
+ * traced は線路をたどれた区間の数、straight は直線で結んだ区間の数。
+ */
+export function railStopsPath(net: RailNet, stops: [number, number][]): { path: [number, number][]; traced: number; straight: number } {
+  const path: [number, number][] = []
+  let traced = 0
+  let straight = 0
+  if (stops.length === 0) return { path, traced, straight }
+  path.push(stops[0])
+  /** 前の区間で着いた節点。次の区間は、ここから先をたどる（駅の中で線が飛ばないように） */
+  let at: number | null = null
+  for (let i = 1; i < stops.length; i++) {
+    const [a, b] = [stops[i - 1], stops[i]]
+    const to = nodesNear(net, b[0], b[1])
+    const direct = distanceM(a[0], a[1], b[0], b[1])
+    const ok = (x: ReturnType<typeof shortest>): x is NonNullable<ReturnType<typeof shortest>> =>
+      !!x && x.path.length >= 2 && x.m <= direct * TRACE_MAX_RATIO + TRACE_MAX_EXTRA_M
+    let r: ReturnType<typeof shortest> = at !== null && to.length > 0 ? shortest(net, [at], to) : null
+    // 前の区間で着いた節点からはたどれないとき（駅の中で線路が分かれている、など）は、駅の位置の近くの節点から探し直す
+    if (!ok(r)) {
+      const from = nodesNear(net, a[0], a[1])
+      r = from.length > 0 && to.length > 0 ? shortest(net, from, to) : null
+    }
+    if (ok(r)) {
+      for (const p of r.path) path.push(p)
+      at = r.end
+      traced++
+    } else {
+      // たどれない：2つの駅を直線で結ぶ（次の区間は、駅の位置から探し直す）
+      path.push(b)
+      at = null
+      straight++
+    }
+  }
+  const last = stops[stops.length - 1]
+  const tail = path[path.length - 1]
+  if (tail[0] !== last[0] || tail[1] !== last[1]) path.push(last)
+  return { path, traced, straight }
 }

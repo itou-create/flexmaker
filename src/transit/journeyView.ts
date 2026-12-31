@@ -166,8 +166,9 @@ function legHtml(leg: Leg, st?: StationCtx): string {
     const nStops = leg.toIdx - leg.fromIdx
     const head = leg.trip.headsign ? `${esc(leg.trip.headsign)} 行き` : ''
     const color = p.color ? `style="--line-color:${esc(p.color)}"` : ''
-    return `<li class="jr-leg jr-bus" ${color} data-from="${from}" data-to="${to}">
-      <span class="jr-ico" aria-hidden="true">🚌</span>
+    // 時刻表にある鉄道の便（routes.txt の route_type が鉄道）は、印を電車にする
+    return `<li class="jr-leg jr-bus${p.rail ? ' jr-train' : ''}" ${color} data-from="${from}" data-to="${to}">
+      <span class="jr-ico" aria-hidden="true">${p.rail ? '🚆' : '🚌'}</span>
       <div class="jr-body">
         <div class="jr-route"><span class="jr-chip">${esc(p.routeName)}</span> ${head}</div>
         <div class="jr-main"><b>${fmtTime(leg.dep)}</b> <span class="jr-stop" data-stop="${from}"></span></div>
@@ -321,7 +322,7 @@ export function journeysHtml(journeys: Journey[], stopName: (idx: number) => str
   const html = journeys
     .map((j, i) => {
       const transfers = Math.max(0, j.rides - 1)
-      const kinds = j.legs.filter((l) => l.kind !== 'walk').map((l) => (l.kind === 'bus' ? '🚌' : '🚕'))
+      const kinds = j.legs.filter((l) => l.kind !== 'walk').map((l) => (l.kind === 'bus' ? (l.pattern.rail ? '🚆' : '🚌') : '🚕'))
       return `<article class="jr" data-jr="${i}">
         <button type="button" class="jr-head" data-jr-pick="${i}" aria-expanded="${i === 0 ? 'true' : 'false'}">
           <div class="jr-times"><b>${fmtTime(j.dep)}</b> 出発 → <b>${fmtTime(j.arr)}</b> 着</div>
