@@ -11,7 +11,7 @@ import './styles.css'
 import { clearDraft, loadDraft, saveDraft } from './draft'
 import type { NoticeItem } from './types'
 import { buildFlexFiles } from './gtfs/flexWriter'
-import { validateFlexFiles } from './gtfs/validate'
+import { checkService } from './gtfs/screenIssues.ts'
 import { readFlexFiles } from './gtfs/flexReader.ts'
 import { buildZip, downloadBytes } from './gtfs/zip'
 import { savePreview } from './preview'
@@ -191,8 +191,8 @@ app.addEventListener('click', (e) => {
     }
     case 'zip': {
       if (!draft) return
-      const files = buildFlexFiles(draft.service)
-      const issues = validateFlexFiles(files)
+      // 作成画面の「zip を出す」と同じ検査（ファイルの検査＋入力を見て足したエラー）。件数も作成画面と同じ数え方
+      const { files, issues } = checkService(draft.service)
       const errors = issues.filter((i) => i.level === 'error')
       if (errors.length > 0) {
         window.alert(`エラーが ${errors.length} 件あるため出力できません。作成画面の「検証する」で確認してください。`)

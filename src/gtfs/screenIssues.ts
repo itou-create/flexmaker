@@ -1,12 +1,18 @@
 // 「検証する」「zip を出す」の結果を、GTFS を知らない担当者に分かる言葉にする。
 //
-// 検査そのもの（validate.ts）は変えない。ここでは、入力（DemandService）を先に見て「どのエリアの、どの欄が
+// ファイルの検査（validate.ts）は変えない。ここでは、入力（DemandService）を先に見て「どのエリアの、どの欄が
 // 抜けているか」を調べ、その抜けが原因で出たファイルのエラーを、画面の言葉の1件にまとめ直す：
 //   - 入力の抜けが見つかっても、それが原因のエラーをファイルの検査が出していなければ、何も出さない
-//     （ここでエラーを増やさない。エラーになる・ならないは、ファイルの検査だけで決まる）
+//     （エラーになる・ならないは、ファイルの検査で決まる。例外は、下の「ここで足すエラー」の3つだけ）
 //   - 同じ原因のエラー（区域が無いと、乗る側・降りる側の2行と、便の数だけ出る）は1件にまとめる
 //   - 画面の言葉に直せなかったエラーは、決まった文を1行出し、いままでの文（ファイル名と英語の項目名つき）を
 //     そのまま「くわしく」の中に入れる。捨てない
+//
+// ここで足すエラー（2026-12-31）。ファイルの検査（Flex 固有の決まりを見る）は何も言わないが、使えないデータになる入力の抜け。
+// 入力を見てエラーにし、出力を止める（元の検査結果は無いので「くわしく」は付かない）：
+//   - 事業者名が空
+//   - 走る曜日が1つも選ばれていない（エリアごと）
+//   - 時間帯が1つも無い（エリアごと）
 //
 // ファイルのエラーとの対応は、flexWriter.ts が付ける ID（便 = `${routeId}_t${n}`、区域 = `${routeId}_${zone.id}`、
 // 場所の集まり = `${routeId}_stops`、予約の決まり = `${routeId}_b${n}`）と、validate.ts の文で取る。
@@ -53,13 +59,21 @@ export function toScreenIssues(sv: DemandService, fileIssues: ValidationIssue[])
     const k = rest.findIndex((x) => x.file === file && x.message === message)
     return k < 0 ? [] : rest.splice(k, 1)
   }
-  const found: (ScreenIssue & { area: number; order: number })[] = []
-  /** 抜けが原因の検査結果（details）が1つでもあるときだけ、画面の1件にする。order はパネルの欄の並び順 */
+  /** at は並べる位置（エリアの添字。エリアによらないものは -1 で、いちばん前）、order はパネルの欄の並び順 */
+  const found: (ScreenIssue & { at: number; order: number })[] = []
+  /** 抜けが原因の検査結果（details）が1つでもあるときだけ、画面の1件にする */
   const add = (area: number, order: number, target: string, text: string, details: ValidationIssue[]): void => {
     if (details.length === 0) return
-    found.push({ level: details.some((d) => d.level === 'error') ? 'error' : 'warning', text, area, target, details, order })
+    found.push({ level: details.some((d) => d.level === 'error') ? 'error' : 'warning', text, area, target, details, at: area, order })
+  }
+  /** ここで足すエラー（ファイルの検査には無い）。area を省くと、エリアによらないもの */
+  const addOwn = (order: number, target: string, text: string, area?: number): void => {
+    found.push({ level: 'error', text, area, target, details: [], at: area ?? -1, order })
   }
   const nameOf = (i: number): string => sv.areas[i].routeName || `エリア${i + 1}`
+
+  // 事業者名（ここで足すエラー）
+  if (!sv.agency.name.trim()) addOwn(0, 'agency-name', '事業者名が入っていません。')
 
   // 路線ID が同じ（または、どれも空の）エリアがあると、路線ID から作る区域の ID と、乗降場所の ID が重なる
   const byRoute = new Map<string, number[]>()
@@ -138,6 +152,13 @@ export function toScreenIssues(sv: DemandService, fileIssues: ValidationIssue[])
       add(i, 3, 'booking-phone', `${name}：予約の電話番号と予約サイトが、どちらも入っていません。利用者は予約のしかたが分かりません。`, details)
     }
 
+    // 運行日と時間帯：曜日と、時間帯の数（ここで足すエラー）。
+    // 走る日を1日ずつ足したデータ（extraDates。画面からは入れられない）は、曜日が無くても走る日があるので、エラーにしない
+    if (!a.calendar.days.some(Boolean) && !(a.calendar.extraDates ?? []).length) {
+      addOwn(3.5, 'sec-calendar', `${name}：走る曜日が選ばれていません。`, i)
+    }
+    if (a.windows.length === 0) addOwn(4, 'windows-hint', `${name}：走る時間帯が入っていません。`, i)
+
     // 運行日と時間帯（便ごと）
     a.windows.forEach((w, j) => {
       const n = j + 1
@@ -176,8 +197,8 @@ export function toScreenIssues(sv: DemandService, fileIssues: ValidationIssue[])
   })
 
   // エリアの順、その中ではパネルの欄の順。入力の抜けを先に、直せなかったものをあとに
-  found.sort((x, y) => x.area - y.area || x.order - y.order)
-  const out: ScreenIssue[] = found.map(({ order: _order, ...x }) => x)
+  found.sort((x, y) => x.at - y.at || x.order - y.order)
+  const out: ScreenIssue[] = found.map(({ at: _at, order: _order, ...x }) => x)
   for (const x of rest) out.push({ level: x.level, text: LEFTOVER_TEXT[x.level], details: [x] })
   return out
 }

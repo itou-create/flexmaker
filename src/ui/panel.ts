@@ -385,7 +385,7 @@ function render(): void {
       </div>
     </div>
 
-    <p class="hint">時間帯ごとに1便になります。昼休みがあるなら午前と午後に分けてください。</p>
+    <p class="hint" id="windows-hint">時間帯ごとに1便になります。昼休みがあるなら午前と午後に分けてください。</p>
     <ul class="windows">
       ${a.windows
         .map(
@@ -456,7 +456,8 @@ function statusText(issues: ScreenIssue[] | null): string {
 }
 
 // 検証結果。1件ごとに、画面の言葉の文（押すと、そのエリアに切り替わって直す欄まで動く）と、小さい「くわしく」
-// （まとめた元の検査結果。ファイル名と英語の項目名は、ここにだけ出す）。文は src/gtfs/screenIssues.ts が作る
+// （まとめた元の検査結果。ファイル名と英語の項目名は、ここにだけ出す。元の検査結果が無いもの＝入力を見て足したエラーには付けない）。
+// 文は src/gtfs/screenIssues.ts が作る
 function renderIssues(issues: ScreenIssue[] | null): string {
   if (!issues) return ''
   if (issues.length === 0) {
@@ -470,13 +471,16 @@ function renderIssues(issues: ScreenIssue[] | null): string {
         .map((i) => {
           // 画面の言葉に直せたものは、押すと直す欄へ動く。元の文（ファイル名と英語の項目名）は「くわしく」の中にたたむ。
           // 直せなかったものは、元の文しか手がかりが無いので、「くわしく」を開いたままにして見せる
-          const known = i.target !== undefined && i.area !== undefined
+          const known = i.target !== undefined
+          // エリアによらないもの（事業者名）は、エリアを切り替えずに動く（data-area を付けない）
           const text = known
-            ? `<button type="button" class="issue-go" data-act="issue-goto" data-area="${i.area}" data-target="${esc(i.target!)}">${esc(i.text)}</button>`
+            ? `<button type="button" class="issue-go" data-act="issue-goto"${i.area === undefined ? '' : ` data-area="${i.area}"`} data-target="${esc(i.target!)}">${esc(i.text)}</button>`
             : `<span>${esc(i.text)}</span>`
-          const more = `<details class="issue-more"${known ? '' : ' open'}><summary>くわしく</summary>${i.details
-            .map((d) => `<p><code>${esc(d.file)}</code>${esc(d.message)}</p>`)
-            .join('')}</details>`
+          const more = i.details.length
+            ? `<details class="issue-more"${known ? '' : ' open'}><summary>くわしく</summary>${i.details
+                .map((d) => `<p><code>${esc(d.file)}</code>${esc(d.message)}</p>`)
+                .join('')}</details>`
+            : ''
           return `<li class="${i.level}"><span class="lvl">${i.level === 'error' ? 'エラー' : '警告'}</span><div class="issue-body">${text}${more}</div></li>`
         })
         .join('')}</ul>
@@ -630,7 +634,7 @@ function onClick(e: Event): void {
     case 'issue-goto': {
       // 検証結果の文を押した：そのエリアに切り替え（エリアのチップを押したときと同じ）、直す欄まで動く（goto と同じ動き）。
       // 入力欄が相手のときは、その欄の行（時間帯の1行、ラベルつきの欄）の頭に合わせる
-      const i = Number(btn.dataset.area)
+      const i = btn.dataset.area === undefined ? st.activeArea : Number(btn.dataset.area)
       if (i !== st.activeArea && sv.areas[i]) {
         setState({ activeArea: i, mapMode: 'none', draftPolygon: [] })
         fitToService()
