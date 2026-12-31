@@ -150,7 +150,7 @@ let pickMode: 'origin' | 'dest' = 'origin'
 let dest: Pt | null = null
 /**
  * 検索バーで Google の候補を選んだあと、利用者が地図を押して場所を決めるのを待っているあいだの状態。
- * 持つのは、どの欄か・欄に出す候補の名前・地図の上の薄い目印・待ち始める前の地図の案内だけ。
+ * 持つのは、どの欄か・欄に出す候補の名前・地図の上の目印・待ち始める前の地図の案内だけ。
  * **Google から受け取った位置は持たない**（placeSuggest.ts の中にだけある。出発地・目的地は、利用者が地図を押した位置で決まる）
  */
 let waiting: { field: PlaceField; name: string; mark: SpotMark | null; hintBefore: { text: string; hidden: boolean } } | null = null
@@ -305,7 +305,7 @@ function showMapHint(text: string): void {
 }
 
 /**
- * 検索バーで Google の候補を選んだ：場所は決めない。地図をその場所の周囲まで寄せて薄い目印を置き、利用者が地図を押すのを待つ。
+ * 検索バーで Google の候補を選んだ：場所は決めない。地図をその場所の周囲まで寄せて目印（オレンジの輪）を置き、利用者が地図を押すのを待つ。
  * その欄にすでに決まっていた場所は消す（欄には候補の名前が出るので、前の場所の「この場所から乗れる？」や検索結果が残ると、
  * 候補の場所についての表示に見えてしまう）。
  */
@@ -1815,7 +1815,7 @@ function placeFrame(): { width: number; height: number; pad: { top: number; righ
 }
 
 /**
- * 検索バーで選んだ Google の候補の場所まで、Google の地図を寄せ、薄い目印を置く（寄せ方は focusPlace と同じ）。
+ * 検索バーで選んだ Google の候補の場所まで、Google の地図を寄せ、目印を置く（寄せ方は focusPlace と同じ）。
  * 位置は placeSuggest.ts の中にだけあり、ここでは読めない。Google の候補は Google の地図のときだけ出るので、地理院地図の分は無い
  */
 function showSpot(spot: GoogleSpot): SpotMark | null {

@@ -5,7 +5,7 @@
 //   Google Maps Platform の利用規約 3.2.3(c) は、してはいけない例として、Places の緯度経度を「点が区域の中にあるか」の判定に
 //   使うことを挙げている。そこで、Google の候補は「地図をその場所へ動かす」ことだけに使い、出発地・目的地は利用者が地図を押して決める。
 //   Google から受け取った位置（location、viewport）を数字として読めるのは、このファイルの中だけ（spotPositions。外に出していない）。
-//   このファイルの外に渡すのは、候補の名前と住所の文字（PlaceSuggestion）と、位置を持たない GoogleSpot だけで、位置を使うのは showSpotOnMap（Google の地図を寄せる・薄い目印を置く）だけ。
+//   このファイルの外に渡すのは、候補の名前と住所の文字（PlaceSuggestion）と、位置を持たない GoogleSpot だけで、位置を使うのは showSpotOnMap（Google の地図を寄せる・目印を置く）だけ。
 //   区域の中かの判定、乗り場・駅・停留所までの距離、経路探し、Routes API への問い合わせ、保存には渡らない（渡せる形にしていない）。
 //   このファイルに、位置を返す関数や、位置を引数にして外の関数を呼ぶ処理を足さないこと。
 //
@@ -38,7 +38,7 @@ declare const googleSpotBrand: unique symbol
 
 /**
  * Google の候補から選んだ場所。**位置（緯度経度）は入っていない**（このファイルの中の spotPositions にだけ持つ）。
- * できるのは、showSpotOnMap で Google の地図をその場所へ寄せ、薄い目印を置くことだけ。
+ * できるのは、showSpotOnMap で Google の地図をその場所へ寄せ、目印を置くことだけ。
  */
 export interface GoogleSpot {
   readonly [googleSpotBrand]: true
@@ -48,7 +48,7 @@ export interface GoogleSpot {
   readonly attributions: readonly { provider: string; uri?: string }[]
 }
 
-/** 地図の上に置いた、選んだ場所の薄い目印 */
+/** 地図の上に置いた、選んだ場所の目印 */
 export interface SpotMark {
   /** 目印を消す */
   remove(): void
@@ -56,6 +56,13 @@ export interface SpotMark {
 
 /** Google から受け取った位置。このファイルの外には出さない（上の「使いみち」を参照） */
 const spotPositions = new WeakMap<GoogleSpot, PlaceTarget>()
+
+/**
+ * 選んだ場所の目印：オレンジの輪。線の太さ weight、半径 radius、線の内と外に付ける白いふちの太さ edge（どれも px）。
+ * Google の地図の施設の印や道の色にまぎれないように、薄くしない。中は空ける（その場所の様子が見え、
+ * 中を塗った「乗りたい場所」「行き先」の丸（半径 10px）と見分けられる）
+ */
+const SPOT_RING = { color: '#e8701a', weight: 4, radius: 14, edge: 2 }
 
 /** 返事を待つ上限。これを過ぎたら失敗として扱う */
 const TIMEOUT_MS = 10000
@@ -193,7 +200,7 @@ export async function fetchPlaceSpot(s: PlaceSuggestion): Promise<GoogleSpot | n
 }
 
 /**
- * Google の地図を、選んだ場所の周囲が分かる大きさまで寄せ、その場所に薄い目印を置く。
+ * Google の地図を、選んだ場所の周囲が分かる大きさまで寄せ、その場所に目印（SPOT_RING）を置く。
  * Google から受け取った位置を使うのは、ここだけ（地図の中心・拡大と、目印の位置）。
  * 目印はクリックを受け取らない（目印の上を押しても、地図を押したのと同じになる）。場所が決まったら remove() で消す。
  * width・height は地図の大きさ、pad は印や凡例のために空けておく余白（px）。
@@ -209,15 +216,17 @@ export function showSpotOnMap(
   map.setZoom(v.zoom)
   map.setCenter({ lat: v.lat, lng: v.lon })
   const g = gapi()
-  const marker = new g.maps.Marker({
-    map,
-    position: { lat: pos.lat, lng: pos.lon },
-    clickable: false,
-    opacity: 0.55,
-    zIndex: 5,
-    icon: { path: g.maps.SymbolPath.CIRCLE, scale: 11, fillColor: '#ffffff', fillOpacity: 0.7, strokeColor: '#4f5b66', strokeWeight: 3 },
-  })
-  return { remove: () => marker.setMap(null) }
+  // 白いふちは、太い白い輪の上にオレンジの輪を重ねて作る（丸の印には線を1本しか引けないため）。どちらもクリックを受け取らない
+  const ring = (strokeColor: string, strokeWeight: number, zIndex: number): any =>
+    new g.maps.Marker({
+      map,
+      position: { lat: pos.lat, lng: pos.lon },
+      clickable: false,
+      zIndex,
+      icon: { path: g.maps.SymbolPath.CIRCLE, scale: SPOT_RING.radius, fillOpacity: 0, strokeColor, strokeOpacity: 1, strokeWeight },
+    })
+  const rings = [ring('#ffffff', SPOT_RING.weight + SPOT_RING.edge * 2, 4), ring(SPOT_RING.color, SPOT_RING.weight, 5)]
+  return { remove: () => rings.forEach((m) => m.setMap(null)) }
 }
 
 /** セッションを新しくする（候補を選んだあとに呼ぶ）。覚えていた候補も捨てる */
