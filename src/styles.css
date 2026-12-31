@@ -939,7 +939,10 @@ button.small { font-size: 12.5px; padding: 6px 12px; }
   color: var(--ink);
 }
 
-.windows li { display: block; }
+/* 時間帯の1行：上に時刻の行（.window-row）、その下に「この便だけ前日締切にする」。
+   上のほうにある ul.windows li { display: flex } のほうが優先度が高いので、同じ書き方（ul.windows li）で上書きする。
+   .windows li と書くと負けて、時刻とチェック欄が横に並び、文字が縦に1文字ずつになる */
+ul.windows li { display: block; }
 .window-row { display: flex; align-items: center; gap: 8px; }
 .win-early-toggle {
   display: flex;
