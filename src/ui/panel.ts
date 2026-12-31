@@ -1,5 +1,6 @@
 // 入力パネル。1画面に全部を縦に並べる（スマホで上から順に埋める前提）。
 // 入力は change イベントで拾う（input だと再描画でフォーカスが飛ぶ）。
+// 時刻の欄だけは、変わっても入力欄を作り直さない（keepFields の説明を参照）。
 // 地図の上に浮かぶ操作チップ（区域を描く／場所を置く）も、ここから同じ状態で描く。
 
 import { buildFlexFiles, emptyArea, needsStops, needsZone } from '../gtfs/flexWriter'
@@ -84,6 +85,38 @@ function steps(agency: Agency, a: DemandArea, issues: ScreenIssue[] | null): Ste
 
 let panelRoot: HTMLElement
 let overlayRoot: HTMLElement
+/**
+ * 時刻の欄（type=time）の変更を反映しているあいだ true。このあいだ render は、入力欄を作り直さない。
+ * 時刻の欄は、キーボードで打っている途中でも値がそろうたびに change が起きる（07:00 の欄に「1830」と打つと、1文字目で 01:00）。
+ * そこでパネルを全部作り直すと、入力欄ごと作り直されて欄から外れ、残りの文字が入らない。
+ * 時刻が変わっても、パネルの中で変わるのは検証結果に関わるところ（ISSUE_PARTS）だけなので、そこだけを書き替える。
+ * 住民ページ（check.ts）の「駅に着く時刻」と同じ考え方。
+ * **時刻の値をパネルのほかの場所にも出すようにしたら、ISSUE_PARTS にその場所を足すこと**（足さないと、打っても古いまま）
+ */
+let keepFields = false
+/** 検証結果（state の issues）で中身が変わるところ：手順のチップ、「確かめて出す」の見出しの印、検証結果、下の帯の文 */
+const ISSUE_PARTS = ['.steps', '#sec-export > .card-head', '#issues-slot', '.actionbar .status']
+
+/**
+ * 入力欄を作り直さずに、ISSUE_PARTS だけを、描き直した HTML のものに差し替える。
+ * 差し替えるところが見つからないとき（まだ1回も描いていない）は false を返す（呼んだ側が全部描き直す）
+ */
+function patchIssueParts(html: string): boolean {
+  const next = document.createElement('div')
+  next.innerHTML = html
+  const pairs = ISSUE_PARTS.map(
+    (sel) => [panelRoot.querySelector<HTMLElement>(sel), next.querySelector<HTMLElement>(sel)] as const,
+  )
+  if (pairs.some(([now, to]) => !now || !to)) return false
+  for (const [now, to] of pairs) {
+    if (now!.outerHTML === to!.outerHTML) continue
+    // 手順のチップは横に送れる。送った位置を保つ
+    const x = now!.scrollLeft
+    now!.replaceWith(to!)
+    to!.scrollLeft = x
+  }
+  return true
+}
 
 export function mountPanel(root: HTMLElement, overlay: HTMLElement): void {
   panelRoot = root
@@ -136,7 +169,7 @@ function render(): void {
   const done = (k: string) => st.find((x) => x.key === k)!.done
   const isEmpty = !sv.agency.name && sv.areas.length === 1 && !a.routeName && a.stops.length === 0 && !a.zone
 
-  panelRoot.innerHTML = `
+  const html = `
   <div class="panel-inner">
   <header class="panel-head">
     <div>
@@ -386,7 +419,7 @@ function render(): void {
       <label class="field"><span>データ公開者名</span><input id="pub-name" name="feedPublisherName" value="${esc(sv.feedPublisherName)}" placeholder="${esc(sv.agency.name || '○○町')}"></label>
       <label class="field"><span>公開者URL</span><input id="pub-url" name="feedPublisherUrl" type="url" value="${esc(sv.feedPublisherUrl)}" placeholder="https://" inputmode="url"></label>
     </div>
-    ${renderIssues(issues)}
+    <div id="issues-slot">${renderIssues(issues)}</div>
     <div class="export-extra">
       <a data-act="flyer" class="btn" href="flyer.html#preview" target="_blank" rel="noopener">チラシ（A4）を印刷する</a>
       <button type="button" data-act="reset" class="secondary small">入力を白紙に戻す</button>
@@ -404,6 +437,8 @@ function render(): void {
     <button type="button" data-act="download" class="primary">zip を出す</button>
   </div>
   `
+  if (keepFields && patchIssueParts(html)) return
+  panelRoot.innerHTML = html
 }
 
 function statusClass(issues: ScreenIssue[] | null): string {
@@ -452,6 +487,16 @@ function renderIssues(issues: ScreenIssue[] | null): string {
 
 function onChange(e: Event): void {
   const t = e.target as HTMLInputElement
+  // 時刻の欄は、入力欄を作り直さずに反映する（keepFields の説明を参照）
+  keepFields = t.type === 'time'
+  try {
+    applyChange(t)
+  } finally {
+    keepFields = false
+  }
+}
+
+function applyChange(t: HTMLInputElement): void {
   if (!t.name) return
   const st = getState()
   const sv = st.service
