@@ -1528,15 +1528,16 @@ a.link-a:hover { background: var(--green-tint); }
   line-height: 1.6;
 }
 .flyer-sample a { color: inherit; }
+/* 待合所の画面は1画面に収める（縦に送れない）。帯のぶん下の枠が押されるので、帯の上下の余白と行間は詰めてある */
 .sg-sample {
-  margin-top: 2vmin;
-  padding: 1.4vmin 3vmin;
+  margin-top: 1.6vmin;
+  padding: 1vmin 3vmin;
   border: 0.4vmin solid var(--warn);
   border-radius: 16px;
   background: var(--warn-soft);
   color: #6b4506;
   font-size: 3.2vmin;
   font-weight: 700;
-  line-height: 1.5;
+  line-height: 1.35;
 }
 .sg-sample a { color: inherit; }
