@@ -987,6 +987,16 @@ button.small { font-size: 12.5px; padding: 6px 12px; }
 }
 .closed-chip .x { border: none; background: none; padding: 0 4px; font-size: 14px; color: inherit; cursor: pointer; }
 .closed-add-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+/* お休みの日の札の、祝日の名前（成人の日 など）。日付のそばに小さく出す */
+.closed-chip .closed-name { font-size: 11px; opacity: 0.9; }
+/* 「祝日をまとめて入れる」のボタンと、押したあとに出す文（入れた日数など） */
+.holiday-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.holiday-note { font-size: 12.5px; font-weight: 700; color: var(--green-deep); }
+.holiday-note.warn { color: var(--warn); }
+.holiday-note:empty { display: none; }
+/* 作成画面のいちばん下の出典（祝日の一覧） */
+.source-line { margin: 6px 0 0; }
+.source-line a { color: inherit; text-decoration: underline; }
 .closed-add-row input[type="date"] {
   font: inherit;
   font-size: 13.5px;

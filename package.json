@@ -10,7 +10,8 @@
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
     "fetch-samples": "node scripts/fetch-samples.mjs",
-    "build-feed-index": "node scripts/build-feed-index.mjs"
+    "build-feed-index": "node scripts/build-feed-index.mjs",
+    "build-holidays": "node scripts/build-holidays.mjs"
   },
   "dependencies": {
     "leaflet": "^1.9.4"

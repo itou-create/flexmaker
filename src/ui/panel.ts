@@ -15,7 +15,9 @@ import { clearDraft, emptyService } from '../draft'
 import { getState, setState, subscribe, updateArea, updateService } from '../state'
 import { areaColor } from '../areaColors'
 import { ENTRY_NOTICE, contactLineHtml } from '../viewText'
-import { PATTERN_LABEL, type Agency, type DemandArea, type DemandService, type OperationPattern, type ScreenIssue } from '../types'
+import { PATTERN_LABEL, type Agency, type Calendar, type DemandArea, type DemandService, type OperationPattern, type ScreenIssue } from '../types'
+import { addHolidays, holidayName, holidayYearNotes, holidaysAllIn, removeHolidays } from '../holidays.ts'
+import { HOLIDAY_FETCHED_ON, HOLIDAY_FIRST_YEAR, HOLIDAY_LAST_YEAR, HOLIDAY_SOURCE_URL } from '../holidayData.ts'
 import { SHARE_PREFIX, ShareError, encodeShare } from '../shareLink'
 import { fitToAll, fitToService } from './map'
 import { LOGO_SVG, showIntro } from './intro'
@@ -106,6 +108,14 @@ const ISSUE_PARTS = ['.steps', '#sec-export > .card-head', '#issues-slot', '#sha
 let share: { service: DemandService; view?: string; edit?: string; why?: string } | null = null
 
 /**
+ * 「祝日をまとめて入れる」「祝日を外す」を押したあとに、ボタンのそばに出す文（入れた日数など。決まりは src/holidays.ts）。
+ * 押したときの運行日（calendar）を覚えておき、曜日・期間・お休みの日が変わったら出さない
+ * （変わるたびに新しいオブジェクトになる。エリアを切りかえたときも、別のオブジェクトなので出ない）。
+ * warn は、日を入れなかったとき（開始日・終了日が入っていない）
+ */
+let holidayNote: { calendar: Calendar; text: string; warn?: boolean } | null = null
+
+/**
  * 入力欄を作り直さずに、ISSUE_PARTS だけを、描き直した HTML のものに差し替える。
  * 差し替えるところが見つからないとき（まだ1回も描いていない）は false を返す（呼んだ側が全部描き直す）
  */
@@ -176,6 +186,9 @@ function render(): void {
   const st = steps(sv.agency, a, issues)
   const done = (k: string) => st.find((x) => x.key === k)!.done
   const isEmpty = !sv.agency.name && sv.areas.length === 1 && !a.routeName && a.stops.length === 0 && !a.zone
+  // 祝日が全部入っているときは、ボタンを「祝日を外す」に変える（曜日や期間を変えて、足りない祝日が出たら「祝日をまとめて入れる」に戻る）
+  const holidaysIn = holidaysAllIn(a.calendar)
+  if (holidayNote && holidayNote.calendar !== a.calendar) holidayNote = null
 
   const html = `
   <div class="panel-inner">
@@ -383,7 +396,8 @@ function render(): void {
         ${(a.calendar.closedDates ?? [])
           .map(
             (d) =>
-              `<span class="closed-chip">${esc(fmtYmd(d))}<button type="button" data-act="closed-remove" data-d="${esc(d)}" class="x" aria-label="${esc(fmtYmd(d))} を削除">×</button></span>`,
+              // 祝日の札には、日付のそばに名前（成人の日 など）を小さく出す
+              `<span class="closed-chip">${esc(fmtYmd(d))}${holidayName(d) ? `<small class="closed-name">${esc(holidayName(d))}</small>` : ''}<button type="button" data-act="closed-remove" data-d="${esc(d)}" class="x" aria-label="${esc(fmtYmd(d))} を削除">×</button></span>`,
           )
           .join('')}
       </div>
@@ -391,6 +405,13 @@ function render(): void {
         <input type="date" id="closed-date" aria-label="お休みにする日">
         <button type="button" data-act="closed-add" class="secondary small">この日を休みにする</button>
       </div>
+      <div class="holiday-row">
+        <button type="button" data-act="${holidaysIn ? 'holiday-remove' : 'holiday-add'}" class="secondary small">${holidaysIn ? '祝日を外す' : '祝日をまとめて入れる'}</button>
+        <span class="holiday-note ${holidayNote?.warn ? 'warn' : ''}" id="holiday-note" role="status">${esc(holidayNote?.text)}</span>
+      </div>
+      ${holidayYearNotes(a.calendar)
+        .map((t) => `<p class="hint holiday-year">${esc(t)}</p>`)
+        .join('')}
     </div>
 
     <p class="hint" id="windows-hint">時間帯ごとに1便になります。昼休みがあるなら午前と午後に分けてください。</p>
@@ -446,7 +467,10 @@ function render(): void {
     <p class="note">入力はこの端末に自動保存されます（次に開いたとき続きから）。ここでの検査は簡易なものです。本番のデータは MobilityData の正規バリデータにもかけてください。</p>
     <p class="note">${ENTRY_NOTICE}</p>
   </section>
-  <footer class="panel-foot">${contactLineHtml()}</footer>
+  <footer class="panel-foot">
+    <p class="source-line">祝日の出典：<a href="${HOLIDAY_SOURCE_URL}" target="_blank" rel="noopener">内閣府「国民の祝日について」</a>（${HOLIDAY_FIRST_YEAR}年〜${HOLIDAY_LAST_YEAR}年の分を抜き出して使っています。${HOLIDAY_FETCHED_ON} 取得）</p>
+    ${contactLineHtml()}
+  </footer>
   </div>
 
   <div class="actionbar">
@@ -781,6 +805,33 @@ function onClick(e: Event): void {
     case 'closed-remove': {
       const d = btn.dataset.d
       updateArea({ calendar: { ...a.calendar, closedDates: (a.calendar.closedDates ?? []).filter((x) => x !== d) } })
+      break
+    }
+    case 'holiday-add': {
+      // 開始日から終了日までの祝日のうち、選んでいる曜日に当たる日を、いま選んでいるエリアのお休みの日に入れる
+      const r = addHolidays(a.calendar)
+      if (!r || r.added === 0) {
+        // 日は入れない（入力は変えない）。文だけ出す
+        holidayNote = r
+          ? { calendar: a.calendar, text: 'この期間と曜日に当たる祝日は、ありません' }
+          : { calendar: a.calendar, text: '先に、開始日と終了日を入れてください', warn: true }
+        render()
+        break
+      }
+      const calendar = { ...a.calendar, closedDates: r.closedDates }
+      holidayNote = {
+        calendar,
+        text: r.added === r.total ? `祝日を${r.added}日入れました` : `祝日を${r.added}日入れました（もう入っていた日と合わせて${r.total}日）`,
+      }
+      updateArea({ calendar })
+      break
+    }
+    case 'holiday-remove': {
+      // 祝日だけを外す。祝日でない日（手で入れた年末年始など）は、そのまま残す
+      const r = removeHolidays(a.calendar)
+      const calendar = { ...a.calendar, closedDates: r.closedDates }
+      holidayNote = { calendar, text: `祝日を${r.removed}日外しました` }
+      updateArea({ calendar })
       break
     }
     case 'validate':
