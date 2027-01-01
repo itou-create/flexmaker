@@ -8,7 +8,7 @@
 - 住民向けページ（瑞穂町「チョイソコみずほまち」）：https://itou-create.github.io/flexmaker/check.html
 - 住民向けページ（実例：山形県白鷹町「白鷹町デマンドタクシー」の見本データ）：https://itou-create.github.io/flexmaker/check.html#shirataka
 - 住民向けページ（作ってある GTFS-Flex の zip を選んで見る）：https://itou-create.github.io/flexmaker/check.html#open
-- 紹介動画（2分45秒、MP4）：https://itou-create.github.io/flexmaker/movie.mp4
+- 紹介動画（2分59秒、MP4）：https://itou-create.github.io/flexmaker/movie.mp4
 - このページについてのお問い合わせ：https://github.com/itou-create/flexmaker/issues
 
 ## 誰のためのものか
