@@ -5,18 +5,18 @@
 //       「はじめる」は、見本が残っていたら白紙にしてから始める（自分の入力ではないので、確認は出さない）
 //     - 自分で入力した内容がある（見本を1か所でも直したものを含む）：「続きから」（目立つボタン。下に名前と保存した日時）と「新しく始める」。
 //       「新しく始める」は、確認してから白紙にする
-//     - どちらも、その下に「既存の Flex を読み込む」（zip を選ぶと住民ページで見られる入口 check.html#open）と「サンプルで試す」
+//     - どちらも、その下に「既存の Flex を読み込む」（zip を選ぶと、作成画面に入って、続きから直せる。src/ui/importFlex.ts）と「サンプルで試す」
 //   「使い方」から開き直したとき（help）：3つの手順のあとに「見本で確かめる」（サンプルの町・実例の白鷹町を、作成画面に読み込む）、
 //     いちばん下に「とじる」。とじたときは、入力には触らない（サンプルを見ている途中でも消えない）
 // 見分けは src/ui/loadSample.ts の hasOwnInput()。
 
 import { exampleService } from '../gtfs/example'
 import { shiratakaService } from '../gtfs/shirataka.ts'
-import { markOpenFrom } from '../openFrom'
 import { clearDraft, draftSavedAt, emptyService } from '../draft'
 import { getState, setState } from '../state'
 import { fitToService, resetMapView } from './map'
 import { confirmLoadSample, hasOwnInput, isBlankNow } from './loadSample'
+import { clearImportNotice, pickFlexZip } from './importFlex'
 import { ENTRY_NOTICE } from '../viewText'
 
 let root: HTMLElement
@@ -24,6 +24,9 @@ let root: HTMLElement
 /** どちらの開き方で出しているか。first：ページを開いたとき。help：「使い方」から開き直したとき */
 type IntroMode = 'first' | 'help'
 let mode: IntroMode = 'first'
+
+/** 「既存の Flex を読み込む」の下に出す文（読めなかった理由など。src/ui/importFlex.ts が入れる）。無ければ空 */
+let message = ''
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -95,10 +98,9 @@ function act(what: string): void {
       startBlank()
       break
     case 'open':
-      // 既存の Flex を読み込む（リンク。このあと、リンクの標準の動きで check.html#open へ移る）：
-      // 住民ページの戻るリンクが「最初の画面に戻る」になるように、来た元の印を置く。
-      // この画面は閉じない（ブラウザの「戻る」で戻ったときも、最初の画面が出ているように）
-      markOpenFrom('first')
+      // 既存の Flex を読み込む：そのままファイルを選ぶ窓を開く（住民ページには移らない）。
+      // この画面は、読み込めたときに閉じる（src/ui/importFlex.ts）。選ぶのをやめたとき・読めなかったときは、この画面のまま
+      pickFlexZip()
       return
     case 'example':
     case 'load-example':
@@ -107,6 +109,7 @@ function act(what: string): void {
       // 自分で入力した内容があるときは確認する。やめたら、この画面のままで、入力もそのまま。
       // 読み込んだら、この画面を閉じて、地図をその町に合わせる
       if (!confirmLoadSample()) return
+      clearImportNotice()
       setState({
         service: what === 'load-shirataka' ? shiratakaService() : exampleService(),
         activeArea: 0,
@@ -123,6 +126,7 @@ function act(what: string): void {
 
 /** 白紙にして始める。前の内容が無いときと同じ状態にする（自動保存も消す。地図も、開いたときの見え方に戻す） */
 function startBlank(): void {
+  clearImportNotice()
   setState({ service: emptyService(), activeArea: 0, mapMode: 'none', draftPolygon: [], issues: null })
   // setState のたびに自動保存されるので、そのあとで消す（白紙は「前の内容が無い」のと同じ扱いにする）
   clearDraft()
@@ -136,6 +140,11 @@ function mainButton(): HTMLElement | null {
 
 /** m を省くと「使い方」から開き直したときの形（「とじる」だけ） */
 export function showIntro(m: IntroMode = 'help'): void {
+  message = ''
+  open(m)
+}
+
+function open(m: IntroMode): void {
   mode = m
   render()
   root.hidden = false
@@ -148,9 +157,28 @@ export function hideIntro(): void {
   document.body.classList.remove('intro-open')
 }
 
+/** この画面が出ているか */
+export function isIntroOpen(): boolean {
+  return !root.hidden
+}
+
 /** 出ているあいだに入力が入れ替わったとき（src/main.ts の pageshow）に、ボタンを描き直す */
 export function refreshIntro(): void {
-  if (!root.hidden) showIntro(mode)
+  if (!root.hidden) open(mode)
+}
+
+/** 「既存の Flex を読み込む」の下に、文を出す（空なら消す）。ファイルの名前が入るので、textContent で入れる */
+export function setIntroMessage(text: string): void {
+  message = text
+  const el = root.querySelector<HTMLElement>('#intro-msg')
+  if (!el) return
+  el.textContent = text
+  el.hidden = text === ''
+}
+
+/** 文を出す場所（描き直しても、出ていた文は残す） */
+function messageHtml(): string {
+  return `<p class="intro-msg" id="intro-msg" role="status"${message ? '' : ' hidden'}>${esc(message)}</p>`
 }
 
 /** 「続きから」の下に小さく出す1行：事業者名（無ければエリアの名前）と、最後に保存した日時 */
@@ -184,6 +212,7 @@ function actionsHtml(): string {
         </div>
       </div>
     </section>
+    ${messageHtml()}
     <div class="intro-actions">
       <button type="button" class="primary big" data-intro="close">とじる</button>
     </div>`
@@ -201,8 +230,9 @@ function actionsHtml(): string {
     </div>
     <div class="intro-more">
       ${own ? '<button type="button" data-intro="new">新しく始める</button>' : ''}
-      <a class="btn" href="check.html#open" data-intro="open">既存の Flex を読み込む</a>
-      <p class="intro-hint">GTFS-Flex の zip を選ぶと、住民ページで見られます。続きから直すことはできません</p>
+      <button type="button" data-intro="open">既存の Flex を読み込む</button>
+      <p class="intro-hint">GTFS-Flex の zip を選ぶと、続きから直せます</p>
+      ${messageHtml()}
       <button type="button" data-intro="example">サンプルで試す</button>
     </div>`
 }

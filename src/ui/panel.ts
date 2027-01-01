@@ -13,13 +13,13 @@ import { clearDraft, emptyService } from '../draft'
 import { getState, setState, subscribe, updateArea, updateService } from '../state'
 import { areaColor } from '../areaColors'
 import { ENTRY_NOTICE, contactLineHtml } from '../viewText'
-import { PATTERN_LABEL, type Agency, type Calendar, type DemandArea, type DemandService, type OperationPattern, type ScreenIssue } from '../types'
+import { PATTERN_LABEL, type Agency, type BookingRule, type Calendar, type DemandArea, type DemandService, type OperationPattern, type ScreenIssue } from '../types'
 import { addHolidays, holidayName, holidayYearNotes, holidaysAllIn, removeHolidays } from '../holidays.ts'
 import { HOLIDAY_FETCHED_ON, HOLIDAY_FIRST_YEAR, HOLIDAY_LAST_YEAR, HOLIDAY_SOURCE_URL } from '../holidayData.ts'
 import { SHARE_PREFIX, ShareError, encodeShare } from '../shareLink'
 import { fitToAll, fitToService } from './map'
 import { LOGO_SVG, showIntro } from './intro'
-import { markOpenFrom } from '../openFrom'
+import { clearImportNotice, importNotice, pickFlexZip } from './importFlex'
 
 const DAY_LABEL = ['月', '火', '水', '木', '金', '土', '日']
 
@@ -148,6 +148,11 @@ export function mountPanel(root: HTMLElement, overlay: HTMLElement): void {
   renderOverlay()
 }
 
+/** パネルを描き直す（入力は変わらないが、いちばん上の知らせを出す・消すとき。src/ui/importFlex.ts） */
+export function refreshPanel(): void {
+  render()
+}
+
 // ── 地図の上のチップ ─────────────────────────────
 
 function renderOverlay(): void {
@@ -190,6 +195,7 @@ function render(): void {
 
   const html = `
   <div class="panel-inner">
+  <div id="import-note-slot">${renderImportNote()}</div>
   <header class="panel-head">
     <div>
       <div class="title">
@@ -199,7 +205,7 @@ function render(): void {
       <p class="lead">デマンド交通の運行要領を、地図と数問の入力で GTFS-Flex にします。</p>
     </div>
     <nav class="head-actions" aria-label="メニュー">
-      <a href="check.html#open" data-act="open-flex" class="link link-a">既存の Flex を読み込む</a>
+      <button type="button" data-act="open-flex" class="link">既存の Flex を読み込む</button>
       <a href="mypage.html" class="link link-a">マイページ</a>
       <button type="button" data-act="show-intro" class="link">使い方</button>
     </nav>
@@ -423,9 +429,12 @@ function render(): void {
               <input id="win-${i}-end" name="window.${i}.end" type="time" value="${esc(w.end)}" aria-label="${i + 1}便の終了">
               <button type="button" data-act="window-remove" data-i="${i}" class="x" aria-label="${i + 1}便を削除">×</button>
             </div>
-            <label class="win-early-toggle"><input type="checkbox" id="win-${i}-early" name="window.${i}.early" ${w.booking ? 'checked' : ''}>この便だけ前日締切にする</label>
+            <label class="win-early-toggle"><input type="checkbox" id="win-${i}-early" name="window.${i}.early" ${w.booking ? 'checked' : ''}>${w.booking && w.booking.type !== 2 ? 'この便だけ別の締切にする' : 'この便だけ前日締切にする'}</label>
             ${
-              w.booking
+              w.booking && w.booking.type !== 2
+                ? // 読み込んだ zip の「この便だけ別の締切」が、前日締切でないとき。入力欄は前日締切のものしか無いので、決まりを文で出す
+                  `<div class="indent"><p class="note win-other">この便の締切：${esc(windowRuleText(w.booking))}（読み込んだデータの決まりです。変えるときは、チェックを外して、入れ直してください）</p></div>`
+                : w.booking
                 ? `<div class="indent"><div class="grid-2">
                      <label class="field"><span>何日前まで</span><input id="win-${i}-lastday" name="winbook.${i}.lastDay" type="number" min="1" inputmode="numeric" value="${esc(w.booking.priorNoticeLastDay ?? 1)}"></label>
                      <label class="field"><span>その日の何時まで</span><input id="win-${i}-lasttime" name="winbook.${i}.lastTime" type="time" value="${esc(w.booking.priorNoticeLastTime ?? '16:30')}"></label>
@@ -483,6 +492,23 @@ function render(): void {
 }
 
 // 「住民に見せるリンクを作る」の中身。作る前はボタン、作ったあとはリンク・長さ・注意の文と、小さく「別の端末で続きを直すリンク」
+/** 作成画面のいちばん上の知らせ（「既存の Flex を読み込む」の結果。src/ui/importFlex.ts）。読み込めた・読めなかった、は「×」で閉じられる */
+function renderImportNote(): string {
+  const n = importNotice()
+  if (!n) return ''
+  return `<div class="import-note ${n.kind}" role="${n.kind === 'error' ? 'alert' : 'status'}">
+    <p>${esc(n.text)}</p>
+    ${n.kind === 'busy' ? '' : '<button type="button" data-act="import-note-close" class="x" aria-label="この知らせを閉じる">×</button>'}
+  </div>`
+}
+
+/** 予約の決まりを、画面の言葉で（読み込んだ zip の「この便だけ別の締切」が、前日締切でないときに出す） */
+function windowRuleText(b: BookingRule): string {
+  if (b.type === 0) return '予約なしで、その場で乗れる'
+  if (b.type === 1) return b.priorNoticeDurationMin === undefined ? '当日でも予約できる' : `乗りたい時刻の ${b.priorNoticeDurationMin}分前まで`
+  return `${b.priorNoticeLastDay ?? 1}日前の ${b.priorNoticeLastTime ?? ''} まで`
+}
+
 function renderShare(sv: DemandService): string {
   if (share && share.service !== sv) share = null
   if (!share) return `<button type="button" data-act="share-make" class="secondary small">リンクを作る</button>`
@@ -709,12 +735,15 @@ function onClick(e: Event): void {
       break
     }
     case 'open-flex':
-      // 既存の Flex を読み込む：zip を選ぶと住民ページで見られる入口（check.html#open）へ、同じタブで移る。
-      // 戻るリンクが「作成画面に戻る」（入力の続き）になるように、来た元の印を置いてから移る
-      e.preventDefault()
+      // 既存の Flex を読み込む：そのままファイルを選ぶ窓を開く（住民ページには移らない）。
+      // 選んだ zip は、作成画面の入力欄と地図に入る（src/ui/importFlex.ts）
       commitFocusedField()
-      markOpenFrom('editor')
-      leaveTo('check.html#open')
+      pickFlexZip()
+      return
+    case 'import-note-close':
+      // いちばん上の知らせを閉じる
+      clearImportNotice()
+      render()
       return
     case 'show-intro':
       // 使い方：見本（サンプルの町・実例の白鷹町）を読み込むボタンも、この中にある（src/ui/intro.ts）
@@ -918,6 +947,7 @@ function onClick(e: Event): void {
     case 'reset': {
       if (!window.confirm('入力をすべて消して白紙に戻しますか？（この端末の自動保存も消えます）')) break
       clearDraft()
+      clearImportNotice()
       setState({ service: emptyService(), activeArea: 0, mapMode: 'none', draftPolygon: [], issues: null })
       break
     }
@@ -931,7 +961,7 @@ function commitFocusedField(): void {
 }
 
 /**
- * 同じタブで、住民ページ（プレビュー・既存の Flex を読み込む入口）へ移る。
+ * 同じタブで、住民ページ（プレビュー）へ移る。
  * ブラウザの「戻る」で戻ってきたときも、最初の画面を出さずに続きを見せるように、いまのアドレスに #back の印を付けておく（読むのは src/main.ts）
  */
 function leaveTo(url: string): void {

@@ -1,8 +1,9 @@
 import './styles.css'
 import { getState, initState, setState, subscribe } from './state'
 import { fitToAll, fitToService, mountMap } from './ui/map'
-import { mountPanel } from './ui/panel'
-import { hideIntro, mountIntro, refreshIntro } from './ui/intro'
+import { mountPanel, refreshPanel } from './ui/panel'
+import { hideIntro, isIntroOpen, mountIntro, refreshIntro, setIntroMessage } from './ui/intro'
+import { clearImportNotice, mountImportFlex } from './ui/importFlex'
 import { confirmLoadSample } from './ui/loadSample'
 import { emptyService, loadDraft, saveDraft } from './draft'
 import { SHARE_BROKEN_TEXT, decodeShare, isShareHash } from './shareLink'
@@ -32,6 +33,8 @@ subscribe((s) => saveDraft(s.service, s.activeArea))
 mountMap(document.getElementById('map')!)
 mountPanel(document.getElementById('panel')!, document.getElementById('map-overlay')!)
 mountIntro(document.getElementById('intro')!)
+// 「既存の Flex を読み込む」（zip を選ぶ・落とすと、作成画面に入る）
+mountImportFlex({ introOpen: isIntroOpen, closeIntro: hideIntro, introMessage: setIntroMessage, refreshPanel })
 
 // マイページや住民ページ（プレビュー）の「← 作成画面に戻る」から来たとき（index.html#back）：最初の画面（使い方）は出さずに、
 // 続きの入力をそのまま見せる（サンプルを見ていたときも同じ）。
@@ -51,6 +54,7 @@ window.addEventListener('pageshow', (e) => {
   const saved = loadDraft()
   const sv = saved?.service ?? emptyService()
   if (JSON.stringify(sv) === JSON.stringify(getState().service)) return
+  clearImportNotice()
   setState({ service: sv, activeArea: saved?.activeArea ?? 0, mapMode: 'none', draftPolygon: [], issues: null })
   fitToAll()
   refreshIntro()
@@ -71,6 +75,7 @@ async function loadFromLink(): Promise<void> {
   }
   // いまの入力がある場合は、消してよいか先に聞く（見本を読み込むときと同じ確認）。やめたら、いまの入力のまま
   if (!confirmLoadSample()) return
+  clearImportNotice()
   setState({ service: sv, activeArea: 0, draftPolygon: [], mapMode: 'none', issues: null })
   fitToService()
   hideIntro()

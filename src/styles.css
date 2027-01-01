@@ -148,6 +148,57 @@ body {
   margin: 0 auto;
 }
 
+/* 作成画面のいちばん上の知らせ（「既存の Flex を読み込む」で、読み込めた・読めなかった。「×」で閉じられる） */
+.import-note {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 12px 0 0;
+  padding: 10px 8px 10px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--green-tint);
+  color: var(--green-deep);
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.6;
+}
+.import-note p { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.import-note.error { border-color: var(--warn); background: var(--warn-soft); color: #8a5a00; }
+.import-note.busy { color: var(--ink-2); }
+.import-note button.x { flex: none; }
+
+/* 「既存の Flex を読み込む」で、作成画面に入りきらないものがあるときに出す、選ぶ画面（最初の画面よりも手前に出す） */
+.import-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  overflow-y: auto;
+  background: rgba(34, 55, 43, 0.45);
+}
+.import-card {
+  width: 100%;
+  max-width: 520px;
+  box-sizing: border-box;
+  padding: 22px 20px 18px;
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.import-card h2 { margin: 0 0 6px; font-size: 17px; line-height: 1.5; }
+.import-card .import-file { margin: 0 0 12px; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.import-notes { margin: 0 0 16px; padding-left: 1.3em; font-size: 13.5px; line-height: 1.6; }
+.import-notes li + li { margin-top: 6px; }
+.import-notes li > span { overflow-wrap: anywhere; }
+.import-notes details { font-size: 11.5px; color: var(--muted); }
+.import-notes summary { width: fit-content; cursor: pointer; }
+.import-notes details p { margin: 2px 0 0; overflow-wrap: anywhere; }
+.import-actions { display: grid; gap: 8px; }
+.import-actions button { width: 100%; padding: 12px 16px; }
+
 .panel-head { padding: 18px 4px 12px; }
 .panel-head .title { display: flex; align-items: center; gap: 10px; }
 /* 上のメニュー（既存の Flex を読み込む・マイページ・使い方）。題と説明の下に、横1列に並べる。
@@ -726,11 +777,13 @@ body.intro-open { overflow: hidden; }
 .intro-saved { margin: 6px 0 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 /* その下に縦に並べる、ほかの入口（新しく始める・既存の Flex を読み込む・サンプルで試す）。目立つボタンより、ひとまわり小さくする */
 .intro-more { display: grid; gap: 8px; margin-top: 12px; }
-.intro-more > button, .intro-more > a.btn { width: 100%; box-sizing: border-box; padding: 10px 18px; font-size: 14px; }
-.intro-more > a.btn { border-color: var(--green); color: var(--green-deep); }
-.intro-more > a.btn:hover { background: var(--green-tint); border-color: var(--green); }
+.intro-more > button { width: 100%; box-sizing: border-box; padding: 10px 18px; font-size: 14px; }
 /* 「既存の Flex を読み込む」のすぐ下の、小さな説明 */
 .intro-hint { margin: -2px 0 4px; font-size: 11.5px; color: var(--muted); }
+/* 「既存の Flex を読み込む」で、読んでいる途中・読めなかったときの文（ボタンのすぐ下。ファイルの名前が入る） */
+.intro-msg { margin: 0 0 4px; font-size: 13px; font-weight: 700; line-height: 1.6; color: #8a5a00; overflow-wrap: anywhere; }
+.intro-msg[hidden] { display: none; }
+.intro-samples + .intro-msg { margin: 0 0 12px; }
 /* 「使い方」の中の「見本で確かめる」（サンプルの町・実例の白鷹町を、作成画面に読み込む） */
 .intro-samples { margin: 0 0 18px; text-align: left; }
 .intro-samples h2 { margin: 0 0 8px; font-size: 14px; color: var(--green-deep); }

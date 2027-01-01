@@ -12,6 +12,7 @@
 //     リンクは誰でも作れるので、中身は shareLink.ts が形を調べたものだけを使い、名前などの文字は必ずエスケープして出す
 //   - #open で開かれたとき：「データのファイル（zip）を選ぶ」ボタンだけの画面を出し、選ばれた zip（GTFS-Flex）を
 //     この端末の中だけで読んで表示する（src/openZip.ts。どこにも送らない・保存しない）。
+//     作成画面の「既存の Flex を読み込む」で「住民ページで見るだけにする」を選んだときは、そこで読んだものを、そのまま表示する。
 //     zip も誰が作ったものか分からないので、#d= と同じ扱い（形を調べたものだけを使い、文字は必ずエスケープ。チラシへのリンクは出さない）
 
 import './styles.css'
@@ -22,7 +23,7 @@ import { buildFlexFiles } from './gtfs/flexWriter'
 import { EXAMPLE_HASH, EXAMPLE_INFO_LABEL, EXAMPLE_INFO_URL, EXAMPLE_NOTICE, EXAMPLE_SERVICE, EXAMPLE_TOWN, exampleView, openedAsExample } from './exampleEntry'
 import { loadPreview } from './preview'
 import { SHARE_BROKEN_TEXT, decodeShare, isShareHash } from './shareLink'
-import { OPEN_HASH, OPEN_ZIP_ERROR_TEXT, readFlexZip } from './openZip.ts'
+import { OPEN_HASH, OPEN_ZIP_ERROR_TEXT, readFlexZip, takeHandedView } from './openZip.ts'
 import { cameFromEditor } from './openFrom'
 import { areaColor } from './areaColors'
 import { CONTACT_URL, ENTRY_NOTICE_SHORT, bookingText, contactLineHtml, daysText, isSamplePhone, windowsText } from './viewText'
@@ -1785,8 +1786,10 @@ function pickOpenedView(): Promise<FlexView> {
 
 async function main(): Promise<void> {
   if (location.hash === OPEN_HASH) {
-    // 利用者が選んだ zip（GTFS-Flex）。読めるファイルが選ばれるまで、ここで待つ
-    data = { view: normalizeView(await pickOpenedView()), opened: true }
+    // 利用者が選んだ zip（GTFS-Flex）。作成画面の「既存の Flex を読み込む」で「住民ページで見るだけにする」を選んだときは、
+    // そこで読んだものが渡されている（src/openZip.ts の takeHandedView。1回だけ。読み込み直したら、ファイルを選ぶ画面になる）。
+    // 渡されていなければ、読めるファイルが選ばれるまで、ここで待つ
+    data = { view: normalizeView(takeHandedView() ?? (await pickOpenedView())), opened: true }
     area = data.view.areas[0]
     setSharedHeading()
   } else if (location.hash === '#preview') {

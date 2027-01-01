@@ -16,7 +16,7 @@
 //   encodeShare は、リンクに入れる形を read〜 に通し、通らない入力（長すぎる名前、8桁でない日付、http で始まらないリンク先など）や、
 //   読んだものが入れたものと違う入力では、リンクを作らず ShareError（理由つき）にする
 
-import type { Agency, BookingRule, Calendar, DemandArea, DemandService, NoticeItem, OperationPattern, ServiceWindow, Stop, Zone } from './types'
+import type { Agency, BookingRule, Calendar, DemandArea, DemandService, NoticeItem, OperationPattern, ServiceWindow, Stop, Zone } from './types.ts'
 
 /** リンクの # の後ろの先頭 */
 export const SHARE_PREFIX = '#d='
@@ -209,6 +209,14 @@ function opt<T extends object, K extends keyof T>(to: T, key: K, from: Obj, read
 }
 
 const PATTERNS: OperationPattern[] = ['zone_to_point', 'point_to_zone', 'zone_only', 'checkpoint']
+
+/**
+ * 外から来た入力を、リンクを読むときと同じ調べ方で、項目を1つずつ調べて写し取る（知らない項目は写さない）。
+ * 形や数が合わなければ ShareError。zip から入力に戻すとき（src/gtfs/flexImport.ts）の、最後の調べにも使う
+ */
+export function checkedService(v: unknown): DemandService {
+  return readService(v)
+}
 
 function readService(v: unknown): DemandService {
   const o = obj(v)

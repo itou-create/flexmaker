@@ -1,5 +1,8 @@
-// 住民ページの入口 check.html#open：利用者が選んだ zip（GTFS-Flex）を、この端末の中だけで読んで、表示用の形（FlexView）にする。
-// 読むのは、作成画面の出力を読むのと同じ zipReader と flexReader。ファイルは、どこにも送らない。保存もしない。
+// 利用者が選んだ zip（GTFS-Flex）を、この端末の中だけで読む。ファイルは、どこにも送らない。保存もしない。
+// 使うのは2か所：
+//   - 作成画面の「既存の Flex を読み込む」（src/ui/importFlex.ts）：広げたファイルを、入力に戻す（src/gtfs/flexImport.ts）
+//   - 住民ページの入口 check.html#open（src/check.ts）：表示用の形（FlexView）にして、見るだけ
+// 読むのは、作成画面の出力を読むのと同じ zipReader と flexReader。
 //
 // ■ zip は誰が作ったものか分からないので、リンクのデータ（#d=。src/shareLink.ts）と同じく、中身を信用しない
 //   - 大きさの上限：zip は 20MB まで。広げた中身は、読むファイル（NEEDED）の合計で 30MB まで。超えたら、そこでやめる
@@ -56,6 +59,9 @@ export const OPEN_ZIP_ERROR_TEXT: Record<OpenZipError, string> = {
 
 export type OpenZipResult = { view: FlexView } | { error: OpenZipError }
 
+/** 作成画面に読み込むときの結果：表示用の形のほかに、広げたファイルと、zip に入っていたファイルの名前の全部 */
+export type OpenZipFiles = { view: FlexView; files: Record<string, string>; names: string[] } | { error: OpenZipError }
+
 /** 理由つきで、読むのをやめる */
 class Stop extends Error {
   why: OpenZipError
@@ -69,6 +75,16 @@ class Stop extends Error {
  * 選ばれたファイルを読む。読めたら表示用の形、読めなければ理由。例外は出さない。
  */
 export async function readFlexZip(file: Blob): Promise<OpenZipResult> {
+  const r = await readFlexZipFiles(file)
+  return 'error' in r ? r : { view: r.view }
+}
+
+/**
+ * 選ばれたファイルを読む（作成画面に読み込むとき用）。読めたら、表示用の形と、広げたファイル（読む12ファイルだけ）と、
+ * zip に入っていたファイルの名前の全部。読めなければ理由。例外は出さない。
+ * 大きさの上限、デマンド交通のデータかどうかの見方は、readFlexZip と同じ（同じ道を通る）
+ */
+export async function readFlexZipFiles(file: Blob): Promise<OpenZipFiles> {
   try {
     if (file.size > MAX_ZIP_BYTES) return { error: 'too-big' }
     const buf = await file.arrayBuffer()
@@ -80,9 +96,44 @@ export async function readFlexZip(file: Blob): Promise<OpenZipResult> {
     }
     const files = await readNeeded(entries, buf)
     const view = cleanView(readFlexFiles(files))
-    return view.areas.length > 0 ? { view } : { error: 'no-flex' }
+    if (view.areas.length === 0) return { error: 'no-flex' }
+    // 名前は、ほかのファイルが入っているかを知らせるためだけに使う（中身は広げない）。数と長さを切る
+    const names = entries
+      .filter((e) => !e.name.endsWith('/'))
+      .slice(0, 2000)
+      .map((e) => e.name.slice(0, 200))
+    return { view, files, names }
   } catch (e) {
     return { error: e instanceof Stop ? e.why : 'broken' }
+  }
+}
+
+// ── 作成画面で「住民ページで見るだけにする」を選んだとき：読んだ表示用の形を、住民ページ（check.html#open）に渡す ──
+// このタブの sessionStorage に置き、住民ページが受け取ったらすぐ消す（どこにも送らない。タブを閉じても消える）。
+// 受け取る側でも、もう一度 cleanView を通す（置いてあるものを信用しない）。
+
+const HANDOVER_KEY = 'flexmaker:openView'
+
+/** 表示用の形を、住民ページに渡すために置く。置けなかったら false（住民ページは、ファイルを選ぶ画面になる） */
+export function handOverView(view: FlexView): boolean {
+  try {
+    sessionStorage.setItem(HANDOVER_KEY, JSON.stringify(view))
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 置いてある表示用の形を受け取って、消す。無い・読めない・エリアが無いときは null */
+export function takeHandedView(): FlexView | null {
+  try {
+    const raw = sessionStorage.getItem(HANDOVER_KEY)
+    if (raw === null) return null
+    sessionStorage.removeItem(HANDOVER_KEY)
+    const view = cleanView(JSON.parse(raw))
+    return view.areas.length > 0 ? view : null
+  } catch {
+    return null
   }
 }
 
