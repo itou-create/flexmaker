@@ -1,11 +1,12 @@
-// マイページ。担当者が「作ったあと」に戻ってくる場所。この端末で動く部分は本物、
-// サーバが要る部分（公開の固定URL・閲覧分析）は「サンプル」バッジ付きの構想ダミー。
-//
-// 2階建て：
-//   - この端末でできることは本物として動く：自動保存データ（draft.ts）の一覧・編集の再開・
-//     住民ページ/チラシでの確認（preview.ts 経由）・zip 出力・白紙に戻す
-//   - サーバが要るもの（公開の固定URL・閲覧の分析・お知らせ配信）は「サンプル」と明記した
-//     ダミーで構想を見せる（CLAUDE.md の構想。導入判断はまだ）
+// マイページ。担当者が「作ったあと」に戻ってくる場所。どれも、この端末の中だけで動く（サーバには何も送らない）。
+// 上から順に：
+//   - あなたの作成データ：自動保存データ（draft.ts）の一覧・編集の再開・住民ページ／チラシ／待合所の画面での確認
+//     （preview.ts 経由）・zip 出力・白紙に戻す
+//   - お知らせ：住民ページと待合所の画面の上に出す短い文（入力と一緒に、この端末に保存する）
+//   - くわしい設定（ふだんは使いません）：Google マップのキーと、路線バスの時刻表（ODPT）のトークン。
+//     ふだんは入れるものが無いので、折りたたんでおく
+// サーバが要る構想の見本（公開と固定URL・閲覧の分析。押しても何も起きず、数字も架空だった）は、
+// 使えるものと見分けにくいので外した（2027-01-01）。構想そのものは CLAUDE.md にある
 
 import './styles.css'
 import { clearDraft, loadDraft, saveDraft } from './draft'
@@ -26,19 +27,8 @@ function esc(s: string): string {
 
 const app = document.getElementById('app')!
 
-// 分析カードのダミーデータ（サーバ導入後の構想サンプル。本物の計測ではない）
-const DEMO_VIEWS = [12, 18, 9, 23, 31, 44, 27]
-const DEMO_DAYS = ['月', '火', '水', '木', '金', '土', '日']
-
-function viewsChart(): string {
-  const max = Math.max(...DEMO_VIEWS)
-  const bars = DEMO_VIEWS.map((v, i) => {
-    const h = Math.round((v / max) * 70)
-    return `<g><rect x="${14 + i * 40}" y="${84 - h}" width="26" height="${h}" rx="4" fill="var(--green)" opacity="${i === 5 ? 1 : 0.55}"/>
-      <text x="${27 + i * 40}" y="97" text-anchor="middle" font-size="10" fill="var(--muted)">${DEMO_DAYS[i]}</text></g>`
-  }).join('')
-  return `<svg viewBox="0 0 300 100" role="img" aria-label="1週間の閲覧数（ダミー）">${bars}</svg>`
-}
+/** 「くわしい設定」を開いているか。キーやトークンを保存・削除して描き直しても、開いたままにする */
+let moreOpen = false
 
 /**
  * 「← 作成画面に戻る」。いちばん上（見出しの上）と、いちばん下に同じものを置く。
@@ -87,64 +77,13 @@ function render(): void {
     ${BACK_LINK}
     <header class="mp-head">
       <h1>マイページ</h1>
-      <p class="lead">作ったデータの管理と、公開後の運用（構想）をここに集めます。</p>
+      <p class="lead">作ったデータの確認と出力、住民ページに出すお知らせを、ここでまとめて行えます。</p>
     </header>
 
     <section class="mp-card">
       <h2>あなたの作成データ</h2>
       ${myData}
       <p class="check-small">データはこの端末の中にだけあります（サーバには送られていません）。</p>
-    </section>
-
-    <section class="mp-card">
-      <h2>Google マップ連携</h2>
-      <p>${
-        hasPublicKey()
-          ? 'このサイトには運営側のキーが設定済みです。<b>全員、何もしなくても Google マップで表示されます。</b>別のキーを使いたいときだけ、下に入力してください（この端末だけ上書き）。'
-          : '運営側のキーが未設定のため、いまは地理院地図で表示しています。運営者は GitHub の Secrets（PUBLIC_GMAPS_KEY）にキーを登録すると全員が Google マップになります。お急ぎの場合は、お手持ちのキーを下に入力するとこの端末だけ Google になります。'
-      }</p>
-      <div class="mp-actions">
-        <input type="password" id="gmaps-key" class="mp-key-input" placeholder="AIza…" autocomplete="off">
-        <button type="button" class="secondary" data-act="gkey-save">保存</button>
-        ${hasPersonalKey() ? '<button type="button" class="secondary small" data-act="gkey-clear">この端末の設定を消す</button>' : ''}
-      </div>
-      <p class="check-small">状態：${
-        hasPersonalKey()
-          ? 'この端末のキーで Google 表示中 ✓'
-          : hasPublicKey()
-            ? '運営側のキーで Google 表示中 ✓'
-            : '未設定（地理院地図で表示中）'
-      }</p>
-    </section>
-
-    <section class="mp-card">
-      <h2>路線バスの時刻表（乗りつぎ検索）</h2>
-      <p>住民ページの乗りつぎ検索は、国の GTFS データリポジトリと公共交通オープンデータセンター（ODPT）で<b>誰でも使える形で公開されている時刻表</b>（都営バス・市町村のコミュニティバスなど）を、場所に合わせて自動で読み込みます。設定は要りません。</p>
-      <p>西武バス・西東京バス・京王バスなど「公共交通オープンデータ基本ライセンス」のデータは、ODPT の開発者サイトで登録して得た<b>アクセストークン</b>が要ります。下に入れると<b>この端末だけ</b>で使えます（トークンはサーバにもサイトにも送られません。索引に入っているデータに限ります）。</p>
-      <div class="mp-actions">
-        <input type="password" id="odpt-token" class="mp-key-input" placeholder="ODPT のアクセストークン" autocomplete="off">
-        <button type="button" class="secondary" data-act="otoken-save">保存</button>
-        ${hasOdptToken() ? '<button type="button" class="secondary small" data-act="otoken-clear">この端末の設定を消す</button>' : ''}
-      </div>
-      <p class="check-small">状態：${hasOdptToken() ? 'この端末にトークンあり（基本ライセンスのデータも使います）✓' : '未設定（認証なしで公開されている時刻表だけで調べます）'}</p>
-    </section>
-
-    <section class="mp-card mp-mock">
-      <h2>公開と固定URL<span class="mock-tag">サンプル</span></h2>
-      <p>公開すると住民ページの固定URLとQRが発行され、データを直しても同じURLが最新になります。</p>
-      <div class="mp-url">https://flex.example.jp/<b>your-town</b>（例）</div>
-      <div class="mp-actions"><button type="button" class="primary" data-act="mock">公開する</button></div>
-    </section>
-
-    <section class="mp-card mp-mock">
-      <h2>閲覧の分析<span class="mock-tag">サンプル</span></h2>
-      <div class="mp-stats">
-        <div class="mp-stat"><b>164</b><span>今週の閲覧</span></div>
-        <div class="mp-stat"><b>31</b><span>電話タップ</span></div>
-        <div class="mp-stat"><b>9</b><span>区域外からの照会</span></div>
-      </div>
-      ${viewsChart()}
-      <p class="check-small">「区域外からどこが多く調べられたか」は、区域を広げる検討の材料になります（地点は集計だけ・個人は特定しない方針）。</p>
     </section>
 
     <section class="mp-card">
@@ -171,13 +110,48 @@ function render(): void {
       }
     </section>
 
+    <details class="mp-card mp-more" id="mp-more" ${moreOpen ? 'open' : ''}>
+      <summary>くわしい設定（ふだんは使いません）</summary>
+      <p><b>何も入れなくて大丈夫です。</b>地図も乗りつぎ検索も、何も入れなくても使えます。自分のキーやトークンを使いたいときだけ、ここに入れてください。</p>
+      <h3>Google マップ連携</h3>
+      <p>${
+        hasPublicKey()
+          ? 'このサイトには運営側のキーが設定済みです。<b>全員、何もしなくても Google マップで表示されます。</b>別のキーを使いたいときだけ、下に入力してください（この端末だけ上書き）。'
+          : '運営側のキーが未設定のため、いまは地理院地図で表示しています。運営者は GitHub の Secrets（PUBLIC_GMAPS_KEY）にキーを登録すると全員が Google マップになります。お急ぎの場合は、お手持ちのキーを下に入力するとこの端末だけ Google になります。'
+      }</p>
+      <div class="mp-actions">
+        <input type="password" id="gmaps-key" class="mp-key-input" placeholder="AIza…" autocomplete="off">
+        <button type="button" class="secondary" data-act="gkey-save">保存</button>
+        ${hasPersonalKey() ? '<button type="button" class="secondary small" data-act="gkey-clear">この端末の設定を消す</button>' : ''}
+      </div>
+      <p class="check-small">状態：${
+        hasPersonalKey()
+          ? 'この端末のキーで Google 表示中 ✓'
+          : hasPublicKey()
+            ? '運営側のキーで Google 表示中 ✓'
+            : '未設定（地理院地図で表示中）'
+      }</p>
+      <h3>路線バスの時刻表（乗りつぎ検索）</h3>
+      <p>住民ページの乗りつぎ検索は、国の GTFS データリポジトリと公共交通オープンデータセンター（ODPT）で<b>誰でも使える形で公開されている時刻表</b>（都営バス・市町村のコミュニティバスなど）を、場所に合わせて自動で読み込みます。設定は要りません。</p>
+      <p>西武バス・西東京バス・京王バスなど「公共交通オープンデータ基本ライセンス」のデータは、ODPT の開発者サイトで登録して得た<b>アクセストークン</b>が要ります。下に入れると<b>この端末だけ</b>で使えます（トークンはサーバにもサイトにも送られません。索引に入っているデータに限ります）。</p>
+      <div class="mp-actions">
+        <input type="password" id="odpt-token" class="mp-key-input" placeholder="ODPT のアクセストークン" autocomplete="off">
+        <button type="button" class="secondary" data-act="otoken-save">保存</button>
+        ${hasOdptToken() ? '<button type="button" class="secondary small" data-act="otoken-clear">この端末の設定を消す</button>' : ''}
+      </div>
+      <p class="check-small">状態：${hasOdptToken() ? 'この端末にトークンあり（基本ライセンスのデータも使います）✓' : '未設定（認証なしで公開されている時刻表だけで調べます）'}</p>
+    </details>
+
     <footer class="mp-foot">
-      <p>「サンプル」の付いた機能はサーバ導入後の構想のダミーです（数字も架空）。導入する場合は、
-      費用・維持の手間・応募条件（2027-03-12 までの無償公開）を添えて別途ご相談します。</p>
       ${contactLineHtml()}
     </footer>
     ${BACK_LINK}
   </div>`
+  // 開け閉めを覚えておく（toggle は上の要素に伝わらないので、描くたびに付ける）
+  const more = document.getElementById('mp-more') as HTMLDetailsElement | null
+  more?.addEventListener('toggle', () => {
+    moreOpen = more.open
+  })
 }
 
 app.addEventListener('click', (e) => {
@@ -262,9 +236,6 @@ app.addEventListener('click', (e) => {
     case 'otoken-clear':
       setOdptToken('')
       render()
-      break
-    case 'mock':
-      window.alert('この機能はサーバ導入後の構想サンプルです（まだ動きません）。')
       break
   }
 })
