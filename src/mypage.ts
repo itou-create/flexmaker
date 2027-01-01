@@ -40,6 +40,13 @@ function viewsChart(): string {
   return `<svg viewBox="0 0 300 100" role="img" aria-label="1週間の閲覧数（ダミー）">${bars}</svg>`
 }
 
+/**
+ * 「← 作成画面に戻る」。いちばん上（見出しの上）と、いちばん下に同じものを置く。
+ * 行き先の #back は、作成画面が「マイページから戻ってきた」と分かるための印（src/main.ts。最初の画面を出さずに、続きの入力を見せる）。
+ * 入力は、この端末に自動保存してあるもの（draft.ts）を作成画面が読み直すので、消えない
+ */
+const BACK_LINK = '<p class="mp-back"><a href="./#back">← 作成画面に戻る</a></p>'
+
 function render(): void {
   const draft = loadDraft()
   const sv = draft?.service
@@ -77,6 +84,7 @@ function render(): void {
 
   app.innerHTML = `
   <div class="mp-wrap">
+    ${BACK_LINK}
     <header class="mp-head">
       <h1>マイページ</h1>
       <p class="lead">作ったデータの管理と、公開後の運用（構想）をここに集めます。</p>
@@ -168,6 +176,7 @@ function render(): void {
       費用・維持の手間・応募条件（2027-03-12 までの無償公開）を添えて別途ご相談します。</p>
       ${contactLineHtml()}
     </footer>
+    ${BACK_LINK}
   </div>`
 }
 

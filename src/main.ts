@@ -33,6 +33,13 @@ mountMap(document.getElementById('map')!)
 mountPanel(document.getElementById('panel')!, document.getElementById('map-overlay')!)
 mountIntro(document.getElementById('intro')!)
 
+// マイページの「← 作成画面に戻る」から来たとき（index.html#back）：最初の画面（使い方）は出さずに、続きの入力をそのまま見せる。
+// 入力は、上で読んだ自動保存（draft）のもの。# の後ろは消しておく（読み込み直したときは、いつもどおり最初の画面から）
+if (location.hash === '#back') {
+  hideIntro()
+  history.replaceState(null, '', location.pathname + location.search)
+}
+
 // index.html#d=… で開かれたとき：リンクに入っている入力（src/shareLink.ts）を読み込んで、続きから直せるようにする
 if (isShareHash(location.hash)) void loadFromLink()
 // 開いたまま、# の後ろにリンク（#d=…）を貼られたときも同じ
