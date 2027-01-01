@@ -716,6 +716,10 @@ body.intro-open { overflow: hidden; }
 
 .intro-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
 .intro-actions button.big { flex: 1; min-width: 150px; padding: 13px 20px; font-size: 15px; }
+/* 自分で入力した内容があるときの「続きから」（目立つボタン。横いっぱい）と、その下の1行（事業者名と、最後に保存した日時） */
+.intro-continue { margin-bottom: 12px; }
+.intro-continue button.big { width: 100%; padding: 13px 20px; font-size: 15px; }
+.intro-saved { margin: 6px 0 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .intro-note { margin: 14px 0 0; font-size: 11.5px; color: var(--muted); }
 .intro-note + .intro-note { margin-top: 6px; }
 .intro-note a { color: var(--green-deep); font-weight: 700; }
@@ -743,6 +747,11 @@ body.intro-open { overflow: hidden; }
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
+/* いちばん上の「← 作成画面に戻る」「← マイページに戻る」（作る人が開く入口 #preview・#shirataka・#open にだけ出す。src/check.ts）。
+   見た目はマイページの .mp-back に合わせる。指で押しやすいように、押せる範囲は上下に広げ、そのぶん行の間は詰める */
+.check-back { margin: -8px 0 -8px; font-size: 14.5px; line-height: 1.5; }
+.check-back a { display: inline-block; padding: 11px 14px 11px 2px; color: var(--green-deep); font-weight: 700; text-decoration: none; }
+.check-back a:hover { text-decoration: underline; }
 .check-title { font-size: 21px; font-weight: 700; color: var(--green-deep); line-height: 1.3; }
 .check-sub { font-size: 14px; color: var(--ink-2); }
 
@@ -1164,6 +1173,9 @@ ul.windows li { display: block; }
 .mp-areas li { padding: 5px 0; border-bottom: 1px dashed var(--line); font-size: 14px; }
 .mp-areas small { color: var(--muted); margin-left: 8px; }
 .mp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+/* マイページの「zip のデータを住民ページで見る」（作成データの欄のすぐ下。入口 check.html#open） */
+.mp-open { padding: 0 4px; }
+.mp-open .check-small { margin: 6px 0 0; }
 /* マイページの「くわしい設定（ふだんは使いません）」。Google マップのキーと、路線バスの時刻表のトークンを、折りたたんでおく */
 .mp-more > summary { cursor: pointer; font-size: 16px; font-weight: 700; color: var(--green-deep); }
 .mp-more[open] > summary { margin-bottom: 8px; }

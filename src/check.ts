@@ -122,10 +122,27 @@ function httpUrl(u: string | undefined): string {
 
 // ── 画面 ──────────────────────────────────────
 
+/**
+ * いちばん上の「← 作成画面に戻る」。作る人が開く入口（#preview・#shirataka・#open）にだけ出す。
+ * 住民に配るアドレス（check.html と check.html#d=…）には出さない（住民が作成画面に入ってしまうため）。
+ *   #preview   … 作成画面の、入力の続き（./#back。最初の画面を出さない。src/main.ts）。プレビューのデータが見つからないときも出す
+ *   #shirataka … 作成画面の、最初の画面（./）
+ *   #open      … マイページ（この入口は、マイページにあるため）
+ * どの入口かは、開いたときのアドレスで決まる（あとからアドレスの # の後ろだけが変わっても、表示しているデータは変わらないので、リンクも変えない）
+ */
+function backLinkHtml(): string {
+  const link = (href: string, label: string): string => `<p class="check-back"><a href="${href}">← ${label}</a></p>`
+  if (location.hash === '#preview') return link('./#back', '作成画面に戻る')
+  if (openedAsExample()) return link('./', '作成画面に戻る')
+  if (location.hash === OPEN_HASH) return link('mypage.html', 'マイページに戻る')
+  return ''
+}
+
 const app = document.getElementById('app')!
 app.innerHTML = `
   <div class="check-layout">
     <header class="check-head">
+      ${backLinkHtml()}
       <div class="check-title">うちから乗れる？</div>
       <div class="check-sub" id="check-sub">読み込んでいます…</div>
     </header>
@@ -1568,7 +1585,7 @@ function renderPanel(): void {
       <p>${ENTRY_NOTICE_SHORT}</p>
     </footer>`
     : `<footer class="check-foot">
-      <p>これは作成画面で入力中のデータのプレビューです。保存も公開もされていません。内容を直すときは、作成画面のタブに戻ってください。</p>
+      <p>これは作成画面で入力中のデータのプレビューです。保存も公開もされていません。内容を直すときは、上の「作成画面に戻る」を押してください。</p>
       ${fixedSourcesHtml()}
       ${stationSourceHtml()}
       ${contactLineHtml()}
@@ -1702,6 +1719,8 @@ function setSharedHeading(): void {
 }
 
 const OPEN_PICK_LABEL = 'データのファイル（zip）を選ぶ'
+/** 読めなかったときに、理由に続けて出す文（どの zip を選べばよいか） */
+const OPEN_PICK_HINT = 'このツールの「zip を出す」で保存したファイルを選んでください。'
 
 /**
  * 入口 check.html#open：ファイルを選ぶ画面（ボタンだけ。地図は出さない）を出し、読める zip が選ばれるまで待つ。
@@ -1740,11 +1759,12 @@ function pickOpenedView(): Promise<FlexView> {
         resolve(r.view)
         return
       }
-      // 読めなかった：理由を出して、選び直せるようにする（ファイルの名前は textContent で出すので、HTML にはならない）
+      // 読めなかった：理由と、どのファイルを選べばよいかを出して、そのまま選び直せるようにする
+      // （ファイルの名前は textContent で出すので、HTML にはならない）
       btn.disabled = false
       btn.textContent = OPEN_PICK_LABEL
       const name = file.name.length > 60 ? `${file.name.slice(0, 60)}…` : file.name
-      errorEl.textContent = `「${name}」は読めませんでした。${OPEN_ZIP_ERROR_TEXT[r.error]}。`
+      errorEl.textContent = `「${name}」は読めませんでした。${OPEN_ZIP_ERROR_TEXT[r.error]}。${OPEN_PICK_HINT}`
       errorEl.hidden = false
       input.value = ''
     }

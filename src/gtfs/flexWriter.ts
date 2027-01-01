@@ -305,9 +305,8 @@ export function buildFlexFiles(s: DemandService, now = new Date()): GtfsFiles {
   return files
 }
 
-/** エリア1つだけの DemandArea 既定値（画面の初期状態と「エリアを足す」で使う） */
-export function emptyArea(n: number): DemandArea {
-  const y = new Date().getFullYear()
+/** エリア1つだけの DemandArea 既定値（画面の初期状態と「エリアを足す」で使う）。y は運行期間の年（ふだんは今年） */
+export function emptyArea(n: number, y = new Date().getFullYear()): DemandArea {
   return {
     routeId: '',
     routeName: '',

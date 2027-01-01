@@ -2,6 +2,8 @@
 // 上から順に：
 //   - あなたの作成データ：自動保存データ（draft.ts）の一覧・編集の再開・住民ページ／チラシ／待合所の画面での確認
 //     （preview.ts 経由）・zip 出力・白紙に戻す
+//   - zip のデータを住民ページで見る：作ってある zip を選んで、住民ページで見る入口（check.html#open。src/openZip.ts）。
+//     作成データとは別のファイルを見るものなので、作成データの欄の外（すぐ下）に置く
 //   - お知らせ：住民ページと待合所の画面の上に出す短い文（入力と一緒に、この端末に保存する）
 //   - くわしい設定（ふだんは使いません）：Google マップのキーと、路線バスの時刻表（ODPT）のトークン。
 //     ふだんは入れるものが無いので、折りたたんでおく
@@ -62,7 +64,7 @@ function render(): void {
         </ul>
         <div class="mp-actions">
           <a class="btn" href="./">編集を続ける</a>
-          <a class="btn" href="check.html#preview" target="_blank" rel="noopener" data-act="preview">住民ページで見る</a>
+          <a class="btn" href="check.html#preview" data-act="preview">住民ページで見る</a>
           <a class="btn" href="flyer.html#preview" target="_blank" rel="noopener" data-act="preview">チラシを印刷</a>
           <a class="btn" href="signage.html#preview" target="_blank" rel="noopener" data-act="preview">サイネージ表示</a>
           <button type="button" class="secondary" data-act="zip">zip を出す</button>
@@ -85,6 +87,11 @@ function render(): void {
       ${myData}
       <p class="check-small">データはこの端末の中にだけあります（サーバには送られていません）。</p>
     </section>
+
+    <div class="mp-open">
+      <a class="btn" href="check.html#open">zip のデータを住民ページで見る</a>
+      <p class="check-small">このツールの「zip を出す」で保存したファイルなど、GTFS-Flex の zip を選びます</p>
+    </div>
 
     <section class="mp-card">
       <h2>お知らせ（広報）</h2>
@@ -160,7 +167,7 @@ app.addEventListener('click', (e) => {
   const draft = loadDraft()
   switch (btn.dataset.act) {
     case 'preview': {
-      // 住民ページ・チラシに渡す（作成画面の「住民ページで見る」と同じ経路）
+      // 住民ページ・チラシ・待合所の画面に渡す（作成画面の「住民ページで見る」と同じ経路）
       if (!draft) {
         e.preventDefault()
         return
@@ -169,6 +176,13 @@ app.addEventListener('click', (e) => {
       if (view.areas.length === 0 || !savePreview(view, draft.service.notices)) {
         e.preventDefault()
         window.alert('まだ表示できる内容がありません。作成画面でエリアの入力を進めてください。')
+        break
+      }
+      // 住民ページは、同じタブで開く（作成画面の「住民ページで見る」と同じ）。データを置き終えてから、ここで移る。
+      // チラシと待合所の画面は、新しいタブ（target="_blank"）のまま。リンクの標準の動きに任せる
+      if (!btn.hasAttribute('target')) {
+        e.preventDefault()
+        location.assign(btn.getAttribute('href') ?? 'check.html#preview')
       }
       break
     }

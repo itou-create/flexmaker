@@ -476,7 +476,7 @@ function render(): void {
   <div class="actionbar">
     <span class="status ${statusClass(issues)}">${statusText(issues)}</span>
     <button type="button" data-act="validate" class="secondary">検証する</button>
-    <a data-act="preview" class="btn" href="check.html#preview" target="_blank" rel="noopener">住民ページで見る</a>
+    <a data-act="preview" class="btn" href="check.html#preview">住民ページで見る</a>
     <button type="button" data-act="download" class="primary">zip を出す</button>
     <p class="bar-note">この端末だけで見られる確認用です。ほかの人には見えません</p>
   </div>
@@ -891,10 +891,29 @@ function onClick(e: Event): void {
       )
       break
     }
-    case 'preview':
-    case 'flyer': {
-      // 出力と同じ経路（書く → 読む）を通してから住民向けページ／チラシページへ渡す。
+    case 'preview': {
+      // 住民ページで見る：出力と同じ経路（書く → 読む）を通したデータを置いてから、住民ページへ移る。
       // zip と違い、エラーがあっても見られる（直す手がかりになるので止めない）。
+      // 同じタブで開く（新しいタブで開くと、戻ったときに作成画面のタブが2つになり、古いほうの入力で上書きしてしまうため）。
+      // リンクの標準の動きは止めて、データを置き終えてから、ここで移る
+      e.preventDefault()
+      // 入力の途中の欄があれば、先に確定させる（入力は、欄を離れたときに拾っている。確定しないままページを移ると、その文字は残らない）
+      const focused = document.activeElement
+      if (focused instanceof HTMLElement && panelRoot.contains(focused)) focused.blur()
+      const now = getState().service
+      const view = readFlexFiles(buildFlexFiles(now))
+      if (view.areas.length === 0 || !savePreview(view, now.notices)) {
+        setState({ issues: checkService(now).issues })
+        panelRoot.querySelector('#sec-export')?.scrollIntoView({ block: 'start' })
+        return
+      }
+      // ブラウザの「戻る」で戻ってきたときも、最初の画面を出さずに続きを見せる（#back の印。読むのは src/main.ts）
+      history.replaceState(null, '', `${location.pathname}${location.search}#back`)
+      location.assign('check.html#preview')
+      return
+    }
+    case 'flyer': {
+      // チラシ：住民ページと同じデータを置いてから、チラシのページへ渡す（エラーがあっても見られる）。
       // ボタンは <a target="_blank">。ここでデータを置いてから、リンクの標準動作で新しいタブが開く
       const view = readFlexFiles(buildFlexFiles(sv))
       if (view.areas.length === 0 || !savePreview(view, sv.notices)) {

@@ -4,8 +4,8 @@
 
 import type { DemandService } from '../types.ts'
 
-export function exampleService(): DemandService {
-  const y = new Date().getFullYear()
+/** y は運行期間の年（ふだんは今年）。前の年に読み込んだサンプルと見分けるときだけ、その年を渡す（src/ui/loadSample.ts） */
+export function exampleService(y = new Date().getFullYear()): DemandService {
   const calendarBase = {
     days: [true, true, true, true, true, false, false] as [boolean, boolean, boolean, boolean, boolean, boolean, boolean],
     startDate: `${y}0401`,

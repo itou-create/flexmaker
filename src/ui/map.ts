@@ -101,6 +101,16 @@ export function fitToService(): void {
   fitPts(pts)
 }
 
+/** 地図を、開いたときの見え方（日本全体）に戻す。最初の画面で白紙にして始めるときに使う（前の内容の場所に寄ったままにしない） */
+export function resetMapView(): void {
+  if (gmap) {
+    gmap.setCenter({ lat: 36.2, lng: 138.3 })
+    gmap.setZoom(5)
+  } else if (lmap) {
+    lmap.setView([36.2, 138.3], 5)
+  }
+}
+
 /** 全エリアが入るように寄せる（「全体を見る」ボタン） */
 export function fitToAll(): void {
   const pts: [number, number][] = []
