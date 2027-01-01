@@ -2,7 +2,7 @@
 // GTFS の項目名は出さない。高齢の方が読める大きさ・言い回しで。
 
 import type { ViewBooking } from '../gtfs/flexReader.ts'
-import type { Journey, Leg, StationJourney, StationOnward } from './router.ts'
+import type { Journey, Leg, NearStationGuide, StationJourney, StationOnward } from './router.ts'
 import { isSamplePhone } from '../viewText.ts'
 
 function esc(s: string): string {
@@ -84,12 +84,31 @@ function windowsText(ws: { start: number; end: number }[]): string {
 }
 
 /**
- * Google マップの乗換案内を開くリンク（鉄道などの区間用。時刻はこのアプリに取り込まず、Google マップの側で見てもらう）。
+ * Google マップの乗換案内を開くリンク（時刻はこのアプリに取り込まず、Google マップの側で見てもらう）。
  * 同じ名前の駅がほかにもあるので、駅も名前ではなく緯度,経度で渡す。
+ * 渡す位置は、利用者が地図で押した場所と、このアプリの駅・乗り場・停留所の位置だけ（呼び出し側の決まり）。
+ *
+ * departSec を渡さないとき：Google の説明書にある形（?api=1&…&travelmode=transit）。日にちと時刻は渡せない（開いた時点の「いま」になる）。
+ * departSec を渡したとき：日にちと時刻が入った状態で開く形（/maps/dir/出発/目的/data=!4m6!4m5!2m3!6e0!7e2!8j秒!3e3）。
+ *   この形は Google の説明書に載っていない（2027-01-01 に伊藤さんがパソコンの Chrome で確かめた）。スマホの Google マップのアプリで
+ *   正しく開くかは確かめていないので、呼び出し側は、パソコンのときだけ departSec を渡す（check.ts の mapsDated）。
+ *   departSec は mapsDepartSec で作る（日本の日時を、そのまま世界標準時とみなした UNIX 時刻）
  */
-export function transitUrl(from: { lat: number; lon: number }, to: { lat: number; lon: number }): string {
+export function transitUrl(from: { lat: number; lon: number }, to: { lat: number; lon: number }, departSec?: number): string {
+  if (departSec !== undefined) {
+    const at = (p: { lat: number; lon: number }): string => `${p.lat.toFixed(6)},${p.lon.toFixed(6)}`
+    return `https://www.google.com/maps/dir/${at(from)}/${at(to)}/data=!4m6!4m5!2m3!6e0!7e2!8j${Math.round(departSec)}!3e3`
+  }
   const q = (p: { lat: number; lon: number }): string => encodeURIComponent(`${p.lat.toFixed(6)},${p.lon.toFixed(6)}`)
   return `https://www.google.com/maps/dir/?api=1&origin=${q(from)}&destination=${q(to)}&travelmode=transit`
+}
+
+/**
+ * transitUrl に渡す出発の時刻。日にち（年・月・日）と、0時からの秒（24時を超えたら翌日になる）から、
+ * その日時をそのまま世界標準時とみなした UNIX 時刻（秒）を作る。2027年1月4日 8:00 なら 1799049600
+ */
+export function mapsDepartSec(y: number, m: number, d: number, secOfDay: number): number {
+  return Date.UTC(y, m - 1, d) / 1000 + Math.round(secOfDay / 60) * 60
 }
 
 /** 「◯◯駅まで来れば、行けます」の案内に置く、駅に着く時刻の入力欄の中身 */
@@ -120,6 +139,16 @@ export interface StationViewOpts {
    * 「◯◯駅までは歩く道」と書かず、「車やバスなどで行く区間」と書く
    */
   railNearFar?: boolean
+  /**
+   * 出発地（逆向きなら行き先）が、railNear の駅そのもののとき（直線で 100m 以内。railPath.ts の ACCESS_NEAR_M）true。
+   * 「◯◯駅までは歩く道」と書かず、「線路に沿って描いています」とだけ書く
+   */
+  railNearClose?: boolean
+  /**
+   * 「この区間を Google マップで調べる」に入れる出発の時刻（mapsDepartSec）。日にちと時刻が入った状態で開く形にするとき
+   * （パソコン）だけ渡す。渡したときは、mapDate（日にちを変えて調べてください）は渡さない
+   */
+  mapsSec?: number
 }
 
 /**
@@ -128,7 +157,9 @@ export interface StationViewOpts {
  * 地図の線も、歩く線ではなく細い灰色の直線にしてある）。
  * 駅への行き方も、乗る路線も調べていない（決めつけない）
  */
-function railLineNote(near: string, stationEnd: 'to' | 'from', far: boolean): string {
+function railLineNote(near: string, stationEnd: 'to' | 'from', far: boolean, close: boolean): string {
+  // 出発地（行き先）が駅そのもの：もう駅にいるので、「◯◯駅までは歩く道」とは書かない（地図の「歩く」の線も出していない）
+  if (close) return '線は目安です。線路に沿って描いています。実際に乗る路線とは違うことがあります。'
   if (far) {
     return stationEnd === 'to'
       ? `線は目安です。${near}までは車やバスなどで行く区間です。その先は線路に沿って描いています。実際に乗る路線とは違うことがあります。`
@@ -163,6 +194,8 @@ interface StationCtx {
   mapDate?: string
   railNear?: string
   railNearFar?: boolean
+  railNearClose?: boolean
+  mapsSec?: number
 }
 
 function legHtml(leg: Leg, st?: StationCtx): string {
@@ -208,9 +241,9 @@ function legHtml(leg: Leg, st?: StationCtx): string {
       <span class="jr-ico" aria-hidden="true">🚆</span>
       <div class="jr-body">
         <div class="jr-main">${text}</div>
-        ${st?.railNear ? `<div class="jr-sub">${esc(railLineNote(st.railNear, leg.stationEnd, st.railNearFar === true))}</div>` : ''}
+        ${st?.railNear ? `<div class="jr-sub">${esc(railLineNote(st.railNear, leg.stationEnd, st.railNearFar === true, st.railNearClose === true))}</div>` : ''}
         <div class="jr-sub">${reason}</div>
-        <div class="jr-maplink"><a href="${esc(transitUrl(leg.from, leg.to))}" target="_blank" rel="noopener">この区間を Google マップで調べる</a></div>
+        <div class="jr-maplink"><a href="${esc(transitUrl(leg.from, leg.to, st?.mapsSec))}" target="_blank" rel="noopener">この区間を Google マップで調べる</a></div>
         ${mapDate}
         ${input}
       </div>
@@ -315,8 +348,15 @@ export function stationJourneyHtml(sj: StationJourney, opts: StationViewOpts = {
   // 入力欄は、駅から先がデマンド交通のときだけ置く（駅から歩くだけなら、時刻を入れても変わるものが無い）
   const st: StationCtx =
     sj.dir === 'in'
-      ? { arrive: sj.legs.some((l) => l.kind === 'flexOpen') ? (opts.arrive ?? { value: '' }) : undefined, mapDate: opts.mapDate, railNear: opts.railNear, railNearFar: opts.railNearFar }
-      : { railNear: opts.railNear, railNearFar: opts.railNearFar }
+      ? {
+          arrive: sj.legs.some((l) => l.kind === 'flexOpen') ? (opts.arrive ?? { value: '' }) : undefined,
+          mapDate: opts.mapDate,
+          railNear: opts.railNear,
+          railNearFar: opts.railNearFar,
+          railNearClose: opts.railNearClose,
+          mapsSec: opts.mapsSec,
+        }
+      : { railNear: opts.railNear, railNearFar: opts.railNearFar, railNearClose: opts.railNearClose, mapsSec: opts.mapsSec }
   return `<article class="jr jr-station">
     <div class="jr-station-head">
       <span class="jr-station-kicker">途中までの案内</span>
@@ -324,6 +364,62 @@ export function stationJourneyHtml(sj: StationJourney, opts: StationViewOpts = {
       ${opts.dateText ? `<div class="jr-meta">${esc(opts.dateText)}</div>` : ''}
     </div>
     <ol class="jr-legs">${sj.legs.map((l) => legHtml(l, st)).join('')}</ol>
+  </article>`
+}
+
+/**
+ * いちばん近い駅までの案内（router.ts の nearStationGuide）。通常の検索でも、途中までの案内でも見つからないときに出す。
+ * 「行けます」とは書かない。時刻・所要時間・到着時刻は書かない。
+ *  - 鉄道などの行は、途中までの案内と同じ見せ方（線路に沿った線の説明、Google マップのリンク）
+ *  - 駅から目的地まで（逆向きは、出発地から駅まで）の行は、直線の距離と、
+ *    目的地（出発地）が乗れる範囲の中なら「電話でご確認ください」と予約の電話番号、範囲の外なら「この乗りものが走る範囲の外です。」。
+ *    500m 以内なら「歩く 約◯分」だけ（legs に徒歩の区間が入っている）
+ * 「範囲の外」ではなく「同じエリアに入っていません」と書くのは、その駅が別のエリアの区域の中にあることがあるため
+ * （田村市の都路エリアにいちばん近い駅は大越駅で、大越エリアの中にある）
+ */
+export function nearStationHtml(g: NearStationGuide, opts: StationViewOpts = {}): string {
+  const name = `${g.station.name}駅`
+  // 「日にちを◯に変えて調べてください」は、途中までの案内と同じく、駅まで来る向きにだけ出す
+  const st: StationCtx = {
+    mapDate: g.dir === 'in' ? opts.mapDate : undefined,
+    railNear: opts.railNear,
+    railNearFar: opts.railNearFar,
+    railNearClose: opts.railNearClose,
+    mapsSec: opts.mapsSec,
+  }
+  // 駅から先（逆向きは、駅まで）が歩けない距離のとき：行き方は調べていないので、直線の距離だけを書く
+  const gap = (): string => {
+    // 距離の書き方は、見つからないときの説明（noResultHtml）と同じ：9.5km 以上は km の整数、それより近ければ小数1桁（1km より近ければ m）
+    const dist = `直線で約${g.gapM >= 9500 ? `${Math.round(g.gapM / 1000)}km` : fmtDist(g.gapM)}`
+    const head = g.dir === 'in' ? `${esc(name)}から目的地まで：${dist}。` : `出発地から${esc(name)}まで：${dist}。`
+    const rest = !g.endInRange
+      ? 'この乗りものが走る範囲の外です。'
+      : g.dir === 'in'
+        ? 'このデータでは、この駅は目的地と同じエリアに入っていません。この駅から乗れるかは、電話でご確認ください。'
+        : 'このデータでは、この駅は出発地と同じエリアに入っていません。この駅まで乗れるかは、電話でご確認ください。'
+    const tel = g.endInRange ? telHtml(g.phone) : ''
+    return `<li class="jr-leg jr-gap">
+      <span class="jr-ico" aria-hidden="true">📍</span>
+      <div class="jr-body">
+        <div class="jr-main">${head}</div>
+        <div class="jr-gap-note">${rest}</div>
+        ${tel ? `<div class="jr-gap-tel">${tel}</div>` : ''}
+      </div>
+    </li>`
+  }
+  const rows = g.legs.map((l) => legHtml(l, st))
+  // 徒歩の区間が入っていない（歩けない距離）ときだけ、直線の距離の行を足す。向きに合わせて、鉄道などの行の後ろ（逆向きは前）に置く
+  if (!g.legs.some((l) => l.kind === 'walk')) {
+    if (g.dir === 'in') rows.push(gap())
+    else rows.unshift(gap())
+  }
+  return `<article class="jr jr-station jr-near">
+    <div class="jr-station-head">
+      <span class="jr-station-kicker">途中までの案内</span>
+      <div class="jr-times">いちばん近い駅は、${esc(name)}です</div>
+      ${opts.dateText ? `<div class="jr-meta">${esc(opts.dateText)}</div>` : ''}
+    </div>
+    <ol class="jr-legs">${rows.join('')}</ol>
   </article>`
 }
 

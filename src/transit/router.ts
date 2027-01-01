@@ -661,6 +661,92 @@ export function rideFromStation(open: Extract<Leg, { kind: 'flexOpen' }>, arrive
   return fail
 }
 
+// ── いちばん近い駅までの案内 2027-01-01 ─────────────────────────────
+// 通常の検索でも、途中までの案内（viaStation）でも見つからないとき（行き先のエリアの区域の中に駅が1つも無い、など）、
+// 「見つかりませんでした」で終わらせず、いちばん近い駅までの鉄道などの区間と、駅から先の直線の距離だけを伝える。
+// 「行けます」とは言わない。時刻・所要時間・到着時刻は作らない（駅から先に乗れるかは、電話で確かめてもらう）。
+// search()・viaStation() の探し方は変えていない。
+
+/** 出発地と行き先が、直線でこの距離（m）を超えるときは、いちばん近い駅までの案内を出さない（線路の形をたどる上限 RAIL_MAX_M と同じ） */
+export const NEAR_GUIDE_MAX_M = 150_000
+
+export interface NearStationGuide {
+  /**
+   * 'in'：駅まで鉄道などで来て、その先が行き先（出発地が乗れる範囲の外）。
+   * 'out'：出発地から駅まで行き、その先が鉄道など（出発地が乗れる範囲の中で、行き先が外）
+   */
+  dir: 'in' | 'out'
+  /** 見出しの駅。'in' は行き先に、'out' は出発地に、いちばん近い駅 */
+  station: Station
+  /**
+   * 地図に描く区間：鉄道などの区間（kind:'rail'）と、駅からその端までが STATION_WALK_M 以内のときの徒歩（kind:'walk'）。
+   * 歩けない距離のときは、駅から先（'out' は駅まで）の区間は入れない（行き方を調べていないので、線も描かない）
+   */
+  legs: Leg[]
+  /** 駅と、その端（'in' は行き先、'out' は出発地）の直線の距離（m） */
+  gapM: number
+  /** その端が、乗れる範囲（どれかのエリアの区域の中か、乗り場・降り場から歩ける所）か */
+  endInRange: boolean
+  /** その端が入っているエリアの予約の電話番号（endInRange のときだけ） */
+  phone?: string
+}
+
+/**
+ * いちばん近い駅までの案内。通常の検索（search）でも viaStation でも見つからなかったときに呼ぶ。
+ *  - 出発地が乗れる範囲の外：行き先にいちばん近い駅まで鉄道など（'in'）。行き先が範囲の中なら、その先は電話で確かめてもらう
+ *  - 出発地が乗れる範囲の中で、行き先が外：出発地にいちばん近い駅から先が鉄道など（'out'）
+ * 「乗れる範囲の中」は、どれかのエリアの区域の中か、乗り場（行き先は降り場）から accessM 以内。
+ * 次のときは null（「見つかりませんでした」のまま）：
+ *  - 出発地も行き先も乗れる範囲の中（エリアをまたぐ移動、または運行日・予約の締切で乗れない）
+ *  - 出発地と行き先が直線で NEAR_GUIDE_MAX_M を超える
+ *  - 出発地にいちばん近い駅と、行き先にいちばん近い駅が同じ（鉄道などの区間が無い）
+ *  - その駅が、行き先（'out' は出発地）と同じエリアに入っている（「同じエリアに入っていません」と書けない。
+ *    viaStation が、運行日や予約の締切のために見つけられなかったとき）
+ */
+export function nearStationGuide(tt: Timetable, origin: Pt, dest: Pt, stations: Station[], accessM: number): NearStationGuide | null {
+  const near = (p: { lat: number; lon: number }, stops: number[]): boolean =>
+    stops.some((i) => distanceM(p.lat, p.lon, tt.stops[i].lat, tt.stops[i].lon) <= accessM)
+  const pickIn = (f: TFlex, p: { lat: number; lon: number }): boolean => f.pickupZones.some((z) => insideRings(p.lat, p.lon, z)) || near(p, f.pickupStops)
+  const dropIn = (f: TFlex, p: { lat: number; lon: number }): boolean => f.dropZones.some((z) => insideRings(p.lat, p.lon, z)) || near(p, f.dropStops)
+  const nearestTo = (p: Pt): Station | null => {
+    let best: Station | null = null
+    let bm = Infinity
+    for (const s of stations) {
+      const m = distanceM(s.lat, s.lon, p.lat, p.lon)
+      if (m < bm) {
+        bm = m
+        best = s
+      }
+    }
+    return best
+  }
+  const stPt = (s: Station): Pt => ({ lat: s.lat, lon: s.lon, name: `${s.name}駅` })
+  const walk = (from: Pt, to: Pt, m: number): Leg => ({ kind: 'walk', from, to, sec: walkSec(m), m })
+
+  const originF = tt.flex.find((f) => pickIn(f, origin))
+  const destF = tt.flex.find((f) => dropIn(f, dest))
+  if (originF && destF) return null
+  if (distanceM(origin.lat, origin.lon, dest.lat, dest.lon) > NEAR_GUIDE_MAX_M) return null
+  const so = nearestTo(origin)
+  const sd = nearestTo(dest)
+  if (!so || !sd || so === sd) return null
+
+  if (originF) {
+    // 出発地は範囲の中、行き先は外：出発地にいちばん近い駅から先が、鉄道など
+    if (tt.flex.some((f) => pickIn(f, origin) && dropIn(f, so))) return null
+    const sp = stPt(so)
+    const gapM = distanceM(origin.lat, origin.lon, so.lat, so.lon)
+    const rail: Leg = { kind: 'rail', from: sp, to: dest, stationEnd: 'from' }
+    return { dir: 'out', station: so, legs: gapM <= STATION_WALK_M ? [walk(origin, sp, gapM), rail] : [rail], gapM, endInRange: true, phone: originF.phone }
+  }
+  // 出発地は範囲の外：行き先にいちばん近い駅まで、鉄道など
+  if (destF && tt.flex.some((f) => dropIn(f, dest) && pickIn(f, sd))) return null
+  const sp = stPt(sd)
+  const gapM = distanceM(sd.lat, sd.lon, dest.lat, dest.lon)
+  const rail: Leg = { kind: 'rail', from: origin, to: sp, stationEnd: 'to' }
+  return { dir: 'in', station: sd, legs: gapM <= STATION_WALK_M ? [rail, walk(sp, dest, gapM)] : [rail], gapM, endInRange: !!destF, phone: destF?.phone }
+}
+
 export interface StationResult {
   journey: StationJourney
   date: Date

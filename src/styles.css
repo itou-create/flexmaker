@@ -969,6 +969,11 @@ body.intro-open { overflow: hidden; }
 .check-small { font-size: 13px; color: var(--muted); }
 .check-yes { font-size: 18px; color: var(--ok); }
 .check-no { font-size: 17px; color: var(--warn); }
+/* 範囲の外の場所を選んだときの「目的地を入れると、電車などを使った行き方を調べます。」。文の形のボタンで、押すと目的地の欄に移る */
+button.check-next {
+  display: block; width: 100%; padding: 10px 14px; border-radius: var(--radius-sm);
+  font-size: 16px; line-height: 1.5; text-align: left; white-space: normal;
+}
 
 .check-near { margin: 8px 0 4px; padding: 0 0 0 26px; }
 .check-near li { margin: 8px 0; font-size: 18px; }
@@ -1405,6 +1410,10 @@ a.link-a:hover { background: var(--green-tint); }
 .jr-when input:focus-visible { outline: none; border-color: var(--green); background: var(--surface); }
 .jr-when { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; font-size: 14px; color: var(--ink-2); }
 @media (max-width: 380px) { .jr-when { grid-template-columns: 1fr; } }
+/* 「同じ検索を Google マップで見る」（日にちと時刻の欄のすぐ下。出発地と行き先が決まっていれば、いつも出す）。押せる高さを取る */
+.check-card p.jr-gmaps { margin: 4px 0 0; font-size: 16px; }
+.jr-gmaps a { display: inline-block; padding: 9px 0; }
+.check-card p.jr-gmaps-note { margin: 0 0 10px; }
 .jr-mini {
   padding: 4px 10px;
   font-size: 13px;
@@ -1493,6 +1502,11 @@ a.link-a:hover { background: var(--green-tint); }
 }
 .jr-arrive input:focus-visible { outline: none; border-color: var(--green); }
 .jr-cannot { color: var(--warn); font-weight: 700; margin-bottom: 4px; }
+/* いちばん近い駅までの案内：駅から先（逆向きは、駅まで）の、直線の距離だけを伝える行（行き方は調べていない） */
+.jr-gap { --line-color: var(--line); }
+.jr-gap-note { font-size: 15px; margin-top: 4px; }
+.jr-gap-tel { margin-top: 6px; }
+.jr-gap-tel .jr-tel { margin-left: 0; font-size: 17px; }
 .jr-tel { display: inline-block; margin-left: 4px; font-weight: 700; }
 
 .jr-feeds { list-style: none; margin: 10px 0 0; padding: 0; font-size: 13.5px; color: var(--ink-2); }

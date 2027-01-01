@@ -41,9 +41,20 @@ import {
   type Timetable,
   type TStop,
 } from './transit/timetable.ts'
-import { rideFromStation, searchNextDays, viaStationNextDays, type Journey, type Leg, type Pt, type Station, type StationResult } from './transit/router.ts'
-import { ACCESS_WALK_MAX_M, buildRailNet, railLegShape, railStopsPath, type RailLegShape, type RailNet } from './transit/railPath.ts'
-import { journeysHtml, noResultHtml, stationJourneyHtml, type StationArriveView } from './transit/journeyView.ts'
+import {
+  nearStationGuide,
+  rideFromStation,
+  searchNextDays,
+  viaStationNextDays,
+  type Journey,
+  type Leg,
+  type NearStationGuide,
+  type Pt,
+  type Station,
+  type StationResult,
+} from './transit/router.ts'
+import { ACCESS_NEAR_M, ACCESS_WALK_MAX_M, buildRailNet, railLegShape, railStopsPath, type RailLegShape, type RailNet } from './transit/railPath.ts'
+import { journeysHtml, mapsDepartSec, nearStationHtml, noResultHtml, stationJourneyHtml, transitUrl, type StationArriveView } from './transit/journeyView.ts'
 import {
   ODPT_TOP_URL,
   REPO_TOP_URL,
@@ -208,6 +219,11 @@ let noResultHint = ''
 /** 通常の検索で見つからなかったとき、範囲の中の駅から先（または駅まで）の途中までの案内 */
 let stationResult: StationResult | null = null
 /**
+ * 通常の検索でも、途中までの案内（stationResult）でも見つからなかったときの、いちばん近い駅までの案内
+ * （router.ts の nearStationGuide。行き先のエリアの区域の中に駅が無い、など）。出せないときは null（「見つかりませんでした」を出す）
+ */
+let nearGuide: NearStationGuide | null = null
+/**
  * 「◯◯駅まで来れば、行けます」の案内に利用者が入れた、駅に着く時刻（"08:26"。空なら未入力）。
  * 利用者が Google マップなどで自分で調べた時刻で、このページでは調べない・取り込まない。
  * 出発地か行き先を変えたら空に戻す。端末にも保存しない
@@ -361,6 +377,7 @@ function waitForTap(field: PlaceField, spot: GoogleSpot): void {
   searching = false
   journeys = null
   stationResult = null
+  nearGuide = null
   stationArrive = ''
   if (field === 'origin') {
     picked = null
@@ -556,7 +573,7 @@ function renderGoogleMap(): void {
       }),
     )
   }
-  const j = journeys?.[selectedJourney] ?? stationResult?.journey
+  const j = shownRoute()
   // デマンド交通の線を道路に沿わせて描いたか（地図のそばの注意書きを出すかどうか）
   let roadDrawn = false
   if (j) {
@@ -683,7 +700,7 @@ function roadPathFor(a: RoadPt, b: RoadPt, mode: RoadMode): RoadPt[] | null {
     void p.then((road) => {
       if (!road || !gmap) return
       // いま描いている線（出発地〜最寄り駅の線も含む）に、この2点の線がまだあるときだけ描き直す
-      const cur = journeys?.[selectedJourney] ?? stationResult?.journey
+      const cur = shownRoute()
       const still =
         !!cur &&
         mapParts(cur).some((part) => {
@@ -695,6 +712,14 @@ function roadPathFor(a: RoadPt, b: RoadPt, mode: RoadMode): RoadPt[] | null {
     })
   }
   return null
+}
+
+/**
+ * いま地図に描く経路：選んでいる経路、無ければ途中までの案内、それも無ければ、いちばん近い駅までの案内
+ * （どれも legs を持つ。いちばん近い駅までの案内は、鉄道などの区間と、駅から歩ける距離のときの徒歩だけ）
+ */
+function shownRoute(): { legs: Leg[] } | undefined {
+  return journeys?.[selectedJourney] ?? stationResult?.journey ?? nearGuide ?? undefined
 }
 
 /** 経路の乗る場所・降りる場所（番号つきの印）。徒歩区間の端は乗り物の端と重なるので乗り物側だけ */
@@ -758,6 +783,12 @@ function mapParts(j: { legs: Leg[] }): MapPart[] {
         out.push({ kind: 'rail', pts: legPts(leg), road: null })
         continue
       }
+      const rail: MapPart = { kind: 'rail', pts: shape.rail, road: null }
+      // 出発地（逆向きなら行き先）が駅そのもの（最寄り駅まで 100m 以内）のときは、短い「歩く」の線を出さない（もう駅にいる）
+      if (shape.accessM <= ACCESS_NEAR_M) {
+        out.push(rail)
+        continue
+      }
       const [a, b] = [shape.access[0], shape.access[shape.access.length - 1]]
       // 出発地（逆向きなら行き先）から最寄り駅までが 2km を超えるときは、歩く線にしない（川内村の役場から神俣駅までは約13km）。
       // 細い灰色の直線で描き、歩く道順の問い合わせもしない（road: null）
@@ -765,7 +796,6 @@ function mapParts(j: { legs: Leg[] }): MapPart[] {
         shape.accessM > ACCESS_WALK_MAX_M
           ? { kind: 'far', pts: shape.access, road: null }
           : { kind: 'walk', pts: shape.access, road: distanceM(a[0], a[1], b[0], b[1]) >= ROAD_MIN_WALK_M ? 'WALKING' : null }
-      const rail: MapPart = { kind: 'rail', pts: shape.rail, road: null }
       out.push(...(leg.stationEnd === 'to' ? [access, rail] : [rail, access]))
       continue
     }
@@ -880,7 +910,7 @@ function renderLeafletMap(): void {
       .addTo(lmap)
     lLines.push(d as unknown as L.Polyline)
   }
-  const j = journeys?.[selectedJourney] ?? stationResult?.journey
+  const j = shownRoute()
   if (j) {
     for (const part of mapParts(j)) {
       const path = part.pts as L.LatLngExpression[]
@@ -958,6 +988,19 @@ function pickedCard(): string {
   }
   // 決まった乗り場が無い形態（区域内どこでも乗車）は、区域の中か外かだけを伝える
   if (area.board.stops.length === 0 && zones.length > 0) {
+    // 範囲の外の場所（となり町の駅など）：「外のようです」で終わらせず、目的地を入れれば電車などを使った行き方を調べることを伝える。
+    // 続きの文は、押すと目的地の欄に移る（data-act="to-dest"）。目的地がもう入っているときは出さない（結果が下に出ている）
+    if (!zones.some((z) => insideZone(picked!.lat, picked!.lon, z.rings))) {
+      const next = dest
+        ? ''
+        : `<p><button type="button" class="check-next" data-act="to-dest">目的地を入れると、電車などを使った行き方を調べます。</button></p>`
+      return `<section class="check-card">
+      <h2>この場所から乗れる？</h2>
+      <p class="check-no">ここは、乗れる範囲の<b>外</b>です。</p>
+      ${next}
+      <p class="check-small">この乗りものは決まった乗り場がなく、色のついた範囲の中から乗れます（予約制）。</p>
+    </section>`
+    }
     return `<section class="check-card">
       <h2>この場所から乗れる？</h2>
       ${zoneLine}
@@ -1106,13 +1149,16 @@ async function runSearch(): Promise<void> {
   noResultHint = journeys.length === 0 ? whyNoResult(t) : ''
   // 1件も無いときだけ、範囲の中の駅から先（駅まで）の途中までの案内を試す
   stationResult = null
+  nearGuide = null
   if (journeys.length === 0) {
     const stations = await loadStations()
     if (seq !== searchSeq || !picked || !dest) return
     stationResult = viaStationNextDays(t, { ...picked, name: '乗りたい場所' }, dest, stations, { date, depSec: h * 3600 + mi * 60, accessM: ACCESS_M })
     // 鉄道などの区間の線を、線路の形に沿わせる（出発地にいちばん近い駅から、範囲の中の駅まで）。
     // 線路の形は、途中までの案内を出すときにだけ読む。読めない・つながらない・150km を超えるときは直線のまま
-    const rail = stationResult?.journey.legs.find((l) => l.kind === 'rail')
+    // それも無いとき（行き先のエリアの区域の中に駅が無い、など）は、いちばん近い駅までの案内（時刻は作らない）
+    if (!stationResult) nearGuide = nearStationGuide(t, { ...picked, name: '乗りたい場所' }, dest, stations, ACCESS_M)
+    const rail = (stationResult?.journey ?? nearGuide)?.legs.find((l) => l.kind === 'rail')
     if (rail && rail.kind === 'rail') {
       const net = await loadRailNet()
       if (seq !== searchSeq) return
@@ -1124,8 +1170,9 @@ async function runSearch(): Promise<void> {
   searching = false
   renderPanel()
   renderMap()
-  const j = journeys[0] ?? stationResult?.journey
-  if (j) fitRoute(j)
+  const j: { legs: Leg[] } | undefined = journeys[0] ?? stationResult?.journey ?? nearGuide ?? undefined
+  // いちばん近い駅までの案内は、駅から先（駅まで）の区間を描かないので、出発地と行き先も入る大きさに寄せる
+  if (j) fitRoute(j, nearGuide ? [picked, dest] : [])
   void addRailTracks(t, journeys, seq)
   // 結果が欄の先頭に来るまで送る（スマホ＝地図のすぐ下、パソコン＝右の欄の先頭。幅に関係なく行う。
   // パソコンの大きい画面でも、結果は欄の下のほうに出て、送らないと見えない）。
@@ -1155,6 +1202,28 @@ async function addRailTracks(t: Timetable, js: Journey[], seq: number): Promise<
     if (r.traced > 0) railTracks.set(leg, r.path)
   }
   renderMap()
+}
+
+/**
+ * 「この画面で調べたのは ◯◯ の時刻表です」に出す、このデマンド交通の名前。
+ * 検索は全部のエリアを調べるので、エリアが2つ以上あるときは、いま見ているエリアの名前ではなく
+ * 「田村らくらくタクシーなど5エリア」のように書く（エリアの名前に共通する頭の部分＋など＋エリアの数）。
+ * 共通する部分が無い（1文字以下）ときは、1つめのエリアの名前を使う（「東地区など2エリア」）
+ */
+function searchedFlexName(): string {
+  const areas = data.view.areas
+  const own = data.source?.serviceName
+  if (areas.length < 2) return own ?? area.name ?? 'このデマンド交通'
+  let head = own ?? ''
+  if (!head) {
+    const names = areas.map((a) => [...a.name])
+    const common: string[] = []
+    for (let i = 0; i < names[0].length && names.every((n) => n[i] === names[0][i]); i++) common.push(names[0][i])
+    // 「田村らくらくタクシー（」の終わりの、かっこ・空白・区切りの記号は落とす
+    head = common.join('').replace(/[\s（(［\[「『・／\/:：\-－‐_]+$/u, '')
+    if ([...head].length < 2) head = areas[0].name
+  }
+  return `${head || 'このデマンド交通'}など${areas.length}エリア`
 }
 
 /**
@@ -1188,7 +1257,7 @@ function whyNoResult(t: Timetable): string {
         ? { side: 'dest' as const, ...d }
         : undefined
   return noResultHtml({
-    used: [data.source?.serviceName ?? area.name ?? 'このデマンド交通', ...feedStatus.filter((st) => st.state === 'ok').map((st) => st.feed.label)],
+    used: [searchedFlexName(), ...feedStatus.filter((st) => st.state === 'ok').map((st) => st.feed.label)],
     limitM: ACCESS_M,
     far,
     failed: feedStatus.filter((st) => st.state === 'fail').map((st) => st.feed.label),
@@ -1308,6 +1377,26 @@ function finishTyping(): void {
   } else applyWhen(el)
 }
 
+/**
+ * Google マップの乗換案内を、日にちと時刻が入った形で開くか。パソコン（幅 900px 以上で、指で操作する端末ではない）のときだけ。
+ * 日にちと時刻が入る形は Google の説明書に無く、スマホの Google マップのアプリで正しく開くかを確かめていないので、
+ * スマホ・タブレット（指で操作する端末）と、せまい幅では、いままでの形（?api=1…。日にちは入らない）で開く
+ */
+function mapsDated(): boolean {
+  return window.matchMedia('(min-width: 900px)').matches && !window.matchMedia('(pointer: coarse)').matches
+}
+
+/**
+ * Google マップに渡す出発の時刻（journeyView.ts の mapsDepartSec）。ymd は "2027-01-04"、secOfDay は 0時からの秒。
+ * 日にちと時刻が入った形で開かないとき（mapsDated でない）と、日にち・時刻が読めないときは undefined（いままでの形のリンクになる）
+ */
+function mapsSecAt(ymd: string, secOfDay: number): number | undefined {
+  if (!mapsDated()) return undefined
+  const [y, m, d] = ymd.split('-').map(Number)
+  const v = mapsDepartSec(y, m, d, secOfDay)
+  return Number.isFinite(v) ? v : undefined
+}
+
 function searchCard(): string {
   if (!picked) return ''
   let destLine: string
@@ -1334,6 +1423,13 @@ function searchCard(): string {
     <label>日にち <input type="date" data-act="when-date" value="${esc(when.date)}"></label>
     <label>出発したい時刻 <input type="time" data-act="when-time" value="${esc(when.time)}" step="300"></label>
   </div>`
+  // 同じ検索を Google マップで見る（出発地と行き先が決まっていれば、いつも、日にちと時刻の欄のすぐ下に出す）。
+  // 渡す位置は picked・dest＝利用者が地図で押した場所か、手元のデータの駅・乗り場・停留所（Google の候補の位置は、ここには来ない）
+  const askSec = parseHm(when.time) * 60
+  const gmapsLine = dest
+    ? `<p class="jr-gmaps"><a href="${esc(transitUrl(picked, dest, mapsSecAt(when.date, askSec)))}" target="_blank" rel="noopener">同じ検索を Google マップで見る</a></p>
+    <p class="check-small jr-gmaps-note">Google マップには、このデマンド交通は出ません。電車や路線バスを見くらべるときに使ってください。</p>`
+    : ''
   // きょうの過ぎた時刻を調べているときは、その旨を添える（過ぎた便も表に出るため）
   const pastToday = when.date === nowRounded.date && when.time < nowRounded.time
   const pastNote = pastToday ? `<p class="check-small">※ もう過ぎた時刻です。きょうこれから乗るなら、時刻を今より後にしてください。</p>` : ''
@@ -1352,15 +1448,29 @@ function searchCard(): string {
       // 途中までの案内を出すときは、見つからない理由（乗り場まで遠い、など）は出さない（話が食い違うため）
       // 駅に着く時刻が入っていれば、駅から先のデマンド交通の時刻を出す（計算は router.ts の rideFromStation）
       const arrive = stationArriveView(sr)
-      // Google マップのリンクには日にちを渡せないので、案内の日が今日でないときは文で伝える
-      const mapDate = ymdDash(sr.date) === ymdDash(new Date()) ? undefined : dateLabel(sr.date)
+      // 鉄道などの区間を Google マップで調べるリンク：パソコンでは、案内の日と時刻が入った形で開く（mapsSecAt）。
+      // 時刻は、駅まで来る向きは出発したい時刻、駅から先へ行く向きは、この案内で駅に着く時刻（デマンド交通の着く時刻・歩いて着く時刻）
+      const beforeRail = sr.journey.legs[sr.journey.legs.findIndex((l) => l.kind === 'rail') - 1]
+      const railSec =
+        sr.journey.dir === 'out' && beforeRail
+          ? beforeRail.kind === 'flex'
+            ? beforeRail.arr
+            : beforeRail.kind === 'walk'
+              ? askSec + beforeRail.sec
+              : askSec
+          : askSec
+      const mapsSec = mapsSecAt(ymdDash(sr.date), railSec)
+      // 日にちが入らない形（スマホなど）のときは、案内の日が今日でなければ、日にちを変えるよう文で伝える
+      const mapDate = mapsSec !== undefined || ymdDash(sr.date) === ymdDash(new Date()) ? undefined : dateLabel(sr.date)
       // 鉄道などの線を線路の形に沿って描いたときは、鉄道の行に「線は線路の目安です」と書く
       const railLeg = sr.journey.legs.find((l) => l.kind === 'rail')
       const railShape = railLeg ? railShapes.get(railLeg) : undefined
       const railNear = railShape?.station
       // 出発地（逆向きなら行き先）から、その駅までが歩く距離ではないとき（2km を超える）は、「歩く道」と書かない
       const railNearFar = !!railShape && railShape.accessM > ACCESS_WALK_MAX_M
-      result = `<div class="jr-list">${stationJourneyHtml(sr.journey, { dateText, arrive, mapDate, railNear, railNearFar })}</div>
+      // 出発地（逆向きなら行き先）が、その駅そのもの（100m 以内）のときは、「◯◯駅までは歩く道」と書かない
+      const railNearClose = !!railShape && railShape.accessM <= ACCESS_NEAR_M
+      result = `<div class="jr-list">${stationJourneyHtml(sr.journey, { dateText, arrive, mapDate, railNear, railNearFar, railNearClose, mapsSec })}</div>
         ${pastNote}
         <p class="check-small">範囲の外の区間の時刻は、鉄道会社などの案内でご確認ください。デマンド交通の所要時間は目安です（迎えの時間を約5分、走る速さを約25km/hとして見積もり）。</p>`
     } else if (journeys && journeys.length > 0) {
@@ -1369,6 +1479,22 @@ function searchCard(): string {
         : `<p class="check-small">${esc(dateLabel(asked))} の行き方です。</p>`
       result = `${shiftNote}${pastNote}<div class="jr-list">${journeysHtml(journeys, (i) => tt?.stops[i]?.name ?? '')}</div>
         <p class="check-small">所要時間や歩く時間は目安です。デマンド交通は呼んでから迎えが来るまでを約5分、走る速さを約25km/hとして見積もっています。乗りかえには2分の余裕を見ています。</p>`
+    } else if (journeys && journeys.length === 0 && nearGuide) {
+      // いちばん近い駅までの案内（「見つかりませんでした」の文と、その理由は出さない。時刻・所要時間・到着時刻は出さない）
+      const g = nearGuide
+      const railLeg = g.legs.find((l) => l.kind === 'rail')
+      const railShape = railLeg ? railShapes.get(railLeg) : undefined
+      // Google マップに渡す時刻は、出発したい時刻（出発地から駅まで歩く向きは、歩いて駅に着く時刻）
+      const walkLeg = g.dir === 'out' ? g.legs.find((l) => l.kind === 'walk') : undefined
+      const mapsSec = mapsSecAt(when.date, askSec + (walkLeg && walkLeg.kind === 'walk' ? walkLeg.sec : 0))
+      const mapDate = mapsSec !== undefined || when.date === ymdDash(new Date()) ? undefined : dateLabel(asked)
+      result = `<div class="jr-list">${nearStationHtml(g, {
+        mapDate,
+        railNear: railShape?.station,
+        railNearFar: !!railShape && railShape.accessM > ACCESS_WALK_MAX_M,
+        railNearClose: !!railShape && railShape.accessM <= ACCESS_NEAR_M,
+        mapsSec,
+      })}</div>`
     } else if (journeys) {
       result = `<p class="check-no check-big">この日時では、行き方が見つかりませんでした。</p>
         ${noResultHint}
@@ -1382,6 +1508,7 @@ function searchCard(): string {
     <p class="check-small">デマンド交通と、近くの路線バスなど（公表されている時刻表）を乗り継いで行けるかを調べます。</p>
     ${destLine}
     ${dest || pickMode === 'dest' ? whenLine : ''}
+    ${gmapsLine}
     ${result}
     ${feedStatusHtml()}
   </section>`
@@ -1452,6 +1579,7 @@ function clearPlace(field: 'origin' | 'dest'): void {
   searching = false
   journeys = null
   stationResult = null
+  nearGuide = null
   stationArrive = ''
   if (field === 'origin') {
     picked = null
@@ -1672,6 +1800,16 @@ function onSearchAction(btn: HTMLElement): void {
       if (window.matchMedia('(max-width: 899px)').matches) panel.scrollTo({ top: 0 })
       break
     }
+    case 'to-dest': {
+      // 「目的地を入れると、電車などを使った行き方を調べます。」：検索バーの目的地の欄に移る。
+      // 検索バーはパネルのいちばん上にあるので、欄が見える位置まで送ってから入る
+      // （スマホでは、欄に入ると検索バーが画面のいちばん上に重なる＝placeBar.ts）
+      const field = document.getElementById('place-dest')
+      if (!field) break
+      panel.scrollTo({ top: 0 })
+      field.focus({ preventScroll: true })
+      break
+    }
     case 'cancel-dest':
       // 検索バーで Google の候補を選んで待っていたら、その目印も消す
       if (waiting?.field === 'dest') endWaiting(false)
@@ -1857,6 +1995,9 @@ async function main(): Promise<void> {
   // 時刻表は先に組み始めておく（路線バスの読み込みに数秒かかるため）
   void ensureTimetable()
 
+  // Google マップを開くリンクは、パソコンの幅とそれより狭い幅で形が違う（mapsDated）。幅の境目をまたいだら、リンクを作り直す
+  window.matchMedia('(min-width: 900px)').addEventListener('change', () => renderPanel())
+
   // エリア切り替え・全体表示（エリアが複数あるときだけチップが出る）・乗り継ぎ検索の操作
   panel.addEventListener('click', (ev) => {
     const t = ev.target as HTMLElement
@@ -1994,9 +2135,10 @@ const MARK_UP_LEAFLET = 53
  * （＝ Google マップで表示していて、デマンド交通の区間があるとき。地理院地図では注意書きは出ない）。
  * 道路の形が届いたときは寄せ直さない（見ている人が動かした地図を動かさないため）
  */
-function fitRoute(j: { legs: Leg[] }): void {
+function fitRoute(j: { legs: Leg[] }, also: { lat: number; lon: number }[] = []): void {
   const withNote = !!gmap && j.legs.some((leg) => roadModeOf(leg) === 'DRIVING')
-  fitPts(j.legs.flatMap(legPts), mapOverlayBottom(withNote) + (gmap ? MARK_UP_GOOGLE : MARK_UP_LEAFLET))
+  const pts = [...j.legs.flatMap(legPts), ...also.map((p): [number, number] => [p.lat, p.lon])]
+  fitPts(pts, mapOverlayBottom(withNote) + (gmap ? MARK_UP_GOOGLE : MARK_UP_LEAFLET))
 }
 
 /**

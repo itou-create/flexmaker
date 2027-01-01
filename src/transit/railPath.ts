@@ -184,6 +184,12 @@ function shortest(net: RailNet, from: number[], to: number[]): { path: [number, 
  */
 export const ACCESS_WALK_MAX_M = 2000
 
+/**
+ * 出発地（逆向きなら行き先）から最寄り駅までの直線が、この距離（m）以内なら、もう駅にいるものとして扱う
+ * （出発地に駅そのものを選んだとき。「◯◯駅までは歩く道」と書かず、地図の短い「歩く」の線も出さない）
+ */
+export const ACCESS_NEAR_M = 100
+
 /** railLegShape の結果。2本の線は区間の向きの順（'to'：access → rail／'from'：rail → access）で、最寄り駅の位置でつながる */
 export interface RailLegShape {
   /** 最寄り駅（範囲の外の側にいちばん近い、線路の形がある駅）の名前。「赤湯駅」 */
