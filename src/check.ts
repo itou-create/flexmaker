@@ -42,6 +42,7 @@ import {
   type TStop,
 } from './transit/timetable.ts'
 import {
+  NEXT_DAY_START_SEC,
   nearStationGuide,
   rideFromStation,
   searchNextDays,
@@ -54,7 +55,20 @@ import {
   type StationResult,
 } from './transit/router.ts'
 import { ACCESS_NEAR_M, ACCESS_WALK_MAX_M, buildRailNet, railLegShape, railStopsPath, type RailLegShape, type RailNet } from './transit/railPath.ts'
-import { journeysHtml, mapsDepartSec, nearStationHtml, noResultHtml, stationJourneyHtml, transitUrl, type StationArriveView } from './transit/journeyView.ts'
+import {
+  MAPS_COMPARE_NOTE,
+  hasMapsLink,
+  journeysHtml,
+  mapsDepartSec,
+  nearStationHtml,
+  noResultHtml,
+  stationJourneyHtml,
+  transferPoints,
+  type MapsLinkCtx,
+  type StationArriveView,
+  type TransferPoint,
+} from './transit/journeyView.ts'
+import { placeLabel, type Box, type Obstacle } from './labelPlace.ts'
 import {
   ODPT_TOP_URL,
   REPO_TOP_URL,
@@ -338,6 +352,8 @@ function parseHm(t: string): number {
 let lmap: L.Map | null = null
 let lHome: L.CircleMarker | null = null
 let lLines: L.Polyline[] = []
+/** 乗りつぎ地点の名前の札（地理院地図）。置く向きは placeXferLabels が決める */
+let lXfer: { marker: L.Marker; tp: TransferPoint }[] = []
 const lStopLayer = L.layerGroup()
 
 // Google 側。型パッケージを増やさないため any で扱う
@@ -346,6 +362,8 @@ let gmap: any = null
 let gShapes: any[] = []
 let gHome: any = null
 let gLines: any[] = []
+/** 乗りつぎ地点の名前の札（Google マップ）。size は札の大きさ（px。文字の幅から見積もる） */
+let gXfer: { marker: any; tp: TransferPoint; size: { w: number; h: number } }[] = []
 
 /** 地図のタップ（両エンジン共通の処理） */
 function handleTap(lat: number, lon: number): void {
@@ -460,6 +478,8 @@ async function tryGoogleMap(el: HTMLElement): Promise<boolean> {
   gmap = await createGoogleMap(el, key)
   if (!gmap) return false
   gmap.addListener('click', (e: any) => handleTap(e.latLng.lat(), e.latLng.lng()))
+  // 地図を動かす・拡大縮小するたびに、乗りつぎ地点の札を、ほかの印に重ならない向きに置き直す
+  gmap.addListener('idle', () => placeXferLabels())
   return true
 }
 
@@ -472,6 +492,8 @@ function mountLeaflet(el: HTMLElement): void {
   }).addTo(lmap)
   lStopLayer.addTo(lmap)
   lmap.on('click', (e: L.LeafletMouseEvent) => handleTap(e.latlng.lat, e.latlng.lng))
+  // 地図を動かす・拡大縮小するたびに、乗りつぎ地点の札を、ほかの印に重ならない向きに置き直す
+  lmap.on('zoomend moveend', () => placeXferLabels())
 }
 
 async function mountMap(): Promise<void> {
@@ -668,8 +690,124 @@ function renderGoogleMap(): void {
       )
     }
   }
+  // 乗りつぎ地点の名前の札（「乗りつぎ：荒砥駅」）。文字だけの印（絵は出さない）を、番号の印のそばに置く
+  gXfer = (j ? transferPoints(j.legs) : []).map((tp) => {
+    const text = xferText(tp)
+    const size = xferLabelSize(text)
+    const marker = new g.maps.Marker({
+      map: gmap,
+      position: { lat: tp.lat, lng: tp.lon },
+      clickable: false,
+      zIndex: 30,
+      label: { text, className: 'xfer-glabel', color: XFER_LABEL.ink, fontSize: `${XFER_LABEL.font}px`, fontWeight: '700' },
+      icon: xferIcon(g, 0, XFER_CLEAR + size.h / 2),
+    })
+    gLines.push(marker)
+    return { marker, tp, size }
+  })
   document.getElementById('map-legend')?.toggleAttribute('hidden', !j)
   document.getElementById('map-road-note')?.toggleAttribute('hidden', !roadDrawn)
+  placeXferLabels()
+}
+
+// ── 乗りつぎ地点の名前の札（地図）─────────────
+// デマンド交通に乗りかえる駅・停留所（journeyView.ts の transferPoints）に、「乗りつぎ：荒砥駅」と名前を出す。
+// 札は画面の上でいつも同じ大きさ（拡大・縮小しても読める）。ほかの印・札・凡例に重ならない向きに置き（labelPlace.ts）、
+// 地図を動かす・拡大縮小するたびに置き直す。
+
+/** 札の見た目（styles.css の .xfer-tag・.xfer-glabel とそろえる）。spread は、Google マップの札で、文字のまわりに影で付ける余白 */
+// line・spread は、Google が描いた札を測った値（文字の行の高さ 19px、styles.css の .xfer-glabel のふち 7px）
+const XFER_LABEL = { font: 13, ink: '#7a4300', line: 19, spread: 7 }
+/** 印（番号つきの丸。半径 13px）の中心から、札までに空ける距離 */
+const XFER_CLEAR = 18
+/** 乗り場の丸（半径 6px＋線）を、よける相手に入れるときの大きさ。数が多くてよけきれないことがあるので、印・札・凡例をよけたうえで数える */
+const STOP_DOT_R = 8
+
+function xferText(tp: TransferPoint): string {
+  return `乗りつぎ：${tp.name}`
+}
+
+/** Google マップの札の大きさ（px）。文字の幅を測って見積もる（札そのものは Google が描くので、あとからは測れない） */
+function xferLabelSize(text: string): { w: number; h: number } {
+  const ctx = document.createElement('canvas').getContext('2d')
+  let w = text.length * XFER_LABEL.font
+  if (ctx) {
+    ctx.font = `700 ${XFER_LABEL.font}px Roboto, Arial, sans-serif`
+    w = ctx.measureText(text).width
+  }
+  return { w: Math.ceil(w) + XFER_LABEL.spread * 2, h: XFER_LABEL.line + XFER_LABEL.spread * 2 }
+}
+
+/** Google マップの、文字だけの印（絵は見えない点）。dx・dy は、場所から札の中心までのずれ（px） */
+function xferIcon(g: any, dx: number, dy: number): any {
+  return { path: 'M 0,0', scale: 1, strokeOpacity: 0, fillOpacity: 0, labelOrigin: new g.maps.Point(dx, dy) }
+}
+
+/** Google マップで、緯度経度 → 地図の左上からの px。地図の準備ができていないときは null */
+function gPixelOf(): ((lat: number, lon: number) => { x: number; y: number }) | null {
+  const g = gapi()
+  const el = document.getElementById('map')
+  const proj = gmap?.getProjection?.()
+  const zoom = gmap?.getZoom?.()
+  const c = gmap?.getCenter?.()
+  if (!el || !proj || typeof zoom !== 'number' || !c) return null
+  const k = 2 ** zoom
+  const c0 = proj.fromLatLngToPoint(c)
+  return (lat, lon) => {
+    const p = proj.fromLatLngToPoint(new g.maps.LatLng(lat, lon))
+    return { x: (p.x - c0.x) * k + el.clientWidth / 2, y: (p.y - c0.y) * k + el.clientHeight / 2 }
+  }
+}
+
+/**
+ * 乗りつぎ地点の札を、ほかの印（乗りたい場所・行き先・番号の印と、その札）と、地図の上に重なっている凡例などに
+ * 重ならない向きに置く。乗り場の丸は、なるべく隠さない向きにする（数が多いので、よけきれないことがある）。
+ * 地図を描いたとき、動かしたとき、拡大縮小したときに呼ぶ
+ */
+function placeXferLabels(): void {
+  const mapEl = document.getElementById('map')
+  if (!mapEl || (lXfer.length === 0 && gXfer.length === 0)) return
+  const frame = mapEl.getBoundingClientRect()
+  if (frame.width === 0 || frame.height === 0) return
+  const rel = (r: DOMRect): Box => ({ x: r.left - frame.left, y: r.top - frame.top, w: r.width, h: r.height })
+  const around = (p: { x: number; y: number }, r: number): Box => ({ x: p.x - r, y: p.y - r, w: r * 2, h: r * 2 })
+  const size = { w: frame.width, h: frame.height }
+  // 地図の上に重なっているもの：線の凡例、その下の注意書き、案内、拡大縮小のボタン、出典
+  const obstacles: Obstacle[] = []
+  for (const el of document.querySelectorAll<HTMLElement>('#map-legend, #map-road-note, #map-hint, #map .leaflet-control-zoom, #map .leaflet-control-attribution')) {
+    const r = el.getBoundingClientRect()
+    if (r.width > 0 && r.height > 0) obstacles.push(rel(r))
+  }
+  const j = shownRoute()
+  const marks = j ? journeyMarks(j) : []
+  if (gmap) {
+    const px = gPixelOf()
+    // 地図の準備ができていないときは、はじめの向き（印の下）のまま
+    if (!px) return
+    const g = gapi()
+    for (const p of [picked, dest]) if (p) obstacles.push(around(px(p.lat, p.lon), 15))
+    for (const m of marks) obstacles.push(around(px(m.lat, m.lon), 14))
+    for (const st of mapStopsOf(area)) obstacles.push({ ...around(px(st.lat, st.lon), STOP_DOT_R), light: true })
+    for (const x of gXfer) {
+      const pos = placeLabel(px(x.tp.lat, x.tp.lon), x.size, XFER_CLEAR, obstacles, size)
+      x.marker.setIcon(xferIcon(g, pos.dx, pos.dy))
+      obstacles.push(pos.box)
+    }
+    return
+  }
+  if (!lmap) return
+  // 地理院地図：乗りたい場所・行き先の札と、番号の印は、画面にある要素の場所をそのまま使う
+  for (const el of mapEl.querySelectorAll<HTMLElement>('.leaflet-tooltip, .jr-pin')) obstacles.push(rel(el.getBoundingClientRect()))
+  for (const p of [picked, dest]) if (p) obstacles.push(around(lmap.latLngToContainerPoint([p.lat, p.lon]), 15))
+  for (const st of mapStopsOf(area)) obstacles.push({ ...around(lmap.latLngToContainerPoint([st.lat, st.lon]), STOP_DOT_R), light: true })
+  for (const x of lXfer) {
+    const tag = x.marker.getElement()?.querySelector<HTMLElement>('.xfer-tag')
+    if (!tag) continue
+    const r = tag.getBoundingClientRect()
+    const pos = placeLabel(lmap.latLngToContainerPoint([x.tp.lat, x.tp.lon]), { w: r.width, h: r.height }, XFER_CLEAR, obstacles, size)
+    tag.style.transform = `translate(calc(-50% + ${pos.dx}px), calc(-50% + ${pos.dy}px))`
+    obstacles.push(pos.box)
+  }
 }
 
 /** これより短い徒歩は、道順を問い合わせず直線のまま */
@@ -966,7 +1104,15 @@ function renderLeafletMap(): void {
       )
     }
   }
+  // 乗りつぎ地点の名前の札（「乗りつぎ：荒砥駅」）。大きさの無い印の中に札を置き、向きは placeXferLabels が決める
+  lXfer = (j ? transferPoints(j.legs) : []).map((tp) => {
+    const icon = L.divIcon({ className: 'xfer-label', html: `<span class="xfer-tag">${esc(xferText(tp))}</span>`, iconSize: [0, 0] })
+    const marker = L.marker([tp.lat, tp.lon], { icon, interactive: false, keyboard: false, zIndexOffset: 2000 }).addTo(lmap!)
+    lLines.push(marker as unknown as L.Polyline)
+    return { marker, tp }
+  })
   document.getElementById('map-legend')?.toggleAttribute('hidden', !j)
+  placeXferLabels()
 }
 
 function pickedCard(): string {
@@ -1423,13 +1569,11 @@ function searchCard(): string {
     <label>日にち <input type="date" data-act="when-date" value="${esc(when.date)}"></label>
     <label>出発したい時刻 <input type="time" data-act="when-time" value="${esc(when.time)}" step="300"></label>
   </div>`
-  // 同じ検索を Google マップで見る（出発地と行き先が決まっていれば、いつも、日にちと時刻の欄のすぐ下に出す）。
-  // 渡す位置は picked・dest＝利用者が地図で押した場所か、手元のデータの駅・乗り場・停留所（Google の候補の位置は、ここには来ない）
+  // Google マップのリンクは、案内の中の、電車やバスの行のすぐ下に出す（journeyView.ts の legNotes。出発地 → 乗りつぎ地点 など）。
+  // 渡す位置は picked・dest と、案内の中の駅・乗り場・停留所＝利用者が地図で押した場所か、手元のデータ（Google の候補の位置は、ここには来ない）
   const askSec = parseHm(when.time) * 60
-  const gmapsLine = dest
-    ? `<p class="jr-gmaps"><a href="${esc(transitUrl(picked, dest, mapsSecAt(when.date, askSec)))}" target="_blank" rel="noopener">同じ検索を Google マップで見る</a></p>
-    <p class="check-small jr-gmaps-note">Google マップには、このデマンド交通は出ません。電車や路線バスを見くらべるときに使ってください。</p>`
-    : ''
+  // リンクを出したとき、案内のいちばん下に1回だけ添える文
+  const mapsNote = `<p class="check-small">${esc(MAPS_COMPARE_NOTE)}</p>`
   // きょうの過ぎた時刻を調べているときは、その旨を添える（過ぎた便も表に出るため）
   const pastToday = when.date === nowRounded.date && when.time < nowRounded.time
   const pastNote = pastToday ? `<p class="check-small">※ もう過ぎた時刻です。きょうこれから乗るなら、時刻を今より後にしてください。</p>` : ''
@@ -1448,17 +1592,10 @@ function searchCard(): string {
       // 途中までの案内を出すときは、見つからない理由（乗り場まで遠い、など）は出さない（話が食い違うため）
       // 駅に着く時刻が入っていれば、駅から先のデマンド交通の時刻を出す（計算は router.ts の rideFromStation）
       const arrive = stationArriveView(sr)
-      // 鉄道などの区間を Google マップで調べるリンク：パソコンでは、案内の日と時刻が入った形で開く（mapsSecAt）。
-      // 時刻は、駅まで来る向きは出発したい時刻、駅から先へ行く向きは、この案内で駅に着く時刻（デマンド交通の着く時刻・歩いて着く時刻）
+      // 鉄道などの行の Google マップのリンク（出発地 → その駅。逆向きは、その駅 → 目的地）：パソコンでは、案内の日と時刻が入った形で開く（mapsSecAt）。
+      // 時刻は、駅まで来る向きは出発したい時刻、駅から先へ行く向きは、デマンド交通が駅に着く時刻（デマンド交通に乗らないときは、出発したい時刻）
       const beforeRail = sr.journey.legs[sr.journey.legs.findIndex((l) => l.kind === 'rail') - 1]
-      const railSec =
-        sr.journey.dir === 'out' && beforeRail
-          ? beforeRail.kind === 'flex'
-            ? beforeRail.arr
-            : beforeRail.kind === 'walk'
-              ? askSec + beforeRail.sec
-              : askSec
-          : askSec
+      const railSec = sr.journey.dir === 'out' && beforeRail?.kind === 'flex' ? beforeRail.arr : askSec
       const mapsSec = mapsSecAt(ymdDash(sr.date), railSec)
       // 日にちが入らない形（スマホなど）のときは、案内の日が今日でなければ、日にちを変えるよう文で伝える
       const mapDate = mapsSec !== undefined || ymdDash(sr.date) === ymdDash(new Date()) ? undefined : dateLabel(sr.date)
@@ -1472,21 +1609,31 @@ function searchCard(): string {
       const railNearClose = !!railShape && railShape.accessM <= ACCESS_NEAR_M
       result = `<div class="jr-list">${stationJourneyHtml(sr.journey, { dateText, arrive, mapDate, railNear, railNearFar, railNearClose, mapsSec })}</div>
         ${pastNote}
-        <p class="check-small">範囲の外の区間の時刻は、鉄道会社などの案内でご確認ください。デマンド交通の所要時間は目安です（迎えの時間を約5分、走る速さを約25km/hとして見積もり）。</p>`
+        <p class="check-small">範囲の外の区間の時刻は、鉄道会社などの案内でご確認ください。デマンド交通の所要時間は目安です（迎えの時間を約5分、走る速さを約25km/hとして見積もり）。</p>
+        ${mapsNote}`
     } else if (journeys && journeys.length > 0) {
       const shiftNote = shiftedDate
         ? `<p class="check-no"><b>${esc(dateLabel(asked))} ${esc(when.time)}</b> には行き方がありません。次に行けるのは <b>${esc(dateLabel(shiftedDate))}</b> です。</p>`
         : `<p class="check-small">${esc(dateLabel(asked))} の行き方です。</p>`
-      result = `${shiftNote}${pastNote}<div class="jr-list">${journeysHtml(journeys, (i) => tt?.stops[i]?.name ?? '')}</div>
-        <p class="check-small">所要時間や歩く時間は目安です。デマンド交通は呼んでから迎えが来るまでを約5分、走る速さを約25km/hとして見積もっています。乗りかえには2分の余裕を見ています。</p>`
+      // Google マップのリンク：日にちは、案内に出ている日（その日の便が無くて、別の日の案内になったときは、その日）。
+      // 出発地から始まる部分の時刻は、出発したい時刻（別の日の案内のときは、その日を探し始めた朝の時刻＝この案内を探した時刻）
+      const day = shiftedDate ?? asked
+      const maps: MapsLinkCtx = {
+        origin: picked,
+        dest,
+        askSec: shiftedDate ? NEXT_DAY_START_SEC : askSec,
+        departAt: (sec) => mapsSecAt(ymdDash(day), sec),
+      }
+      result = `${shiftNote}${pastNote}<div class="jr-list">${journeysHtml(journeys, (i) => tt?.stops[i]?.name ?? '', maps, selectedJourney)}</div>
+        <p class="check-small">所要時間や歩く時間は目安です。デマンド交通は呼んでから迎えが来るまでを約5分、走る速さを約25km/hとして見積もっています。乗りかえには2分の余裕を見ています。</p>
+        ${hasMapsLink(journeys) ? mapsNote : ''}`
     } else if (journeys && journeys.length === 0 && nearGuide) {
       // いちばん近い駅までの案内（「見つかりませんでした」の文と、その理由は出さない。時刻・所要時間・到着時刻は出さない）
       const g = nearGuide
       const railLeg = g.legs.find((l) => l.kind === 'rail')
       const railShape = railLeg ? railShapes.get(railLeg) : undefined
-      // Google マップに渡す時刻は、出発したい時刻（出発地から駅まで歩く向きは、歩いて駅に着く時刻）
-      const walkLeg = g.dir === 'out' ? g.legs.find((l) => l.kind === 'walk') : undefined
-      const mapsSec = mapsSecAt(when.date, askSec + (walkLeg && walkLeg.kind === 'walk' ? walkLeg.sec : 0))
+      // Google マップに渡す時刻は、出発したい時刻（この案内には、デマンド交通の着く時刻が無い）
+      const mapsSec = mapsSecAt(when.date, askSec)
       const mapDate = mapsSec !== undefined || when.date === ymdDash(new Date()) ? undefined : dateLabel(asked)
       result = `<div class="jr-list">${nearStationHtml(g, {
         mapDate,
@@ -1494,7 +1641,8 @@ function searchCard(): string {
         railNearFar: !!railShape && railShape.accessM > ACCESS_WALK_MAX_M,
         railNearClose: !!railShape && railShape.accessM <= ACCESS_NEAR_M,
         mapsSec,
-      })}</div>`
+      })}</div>
+        ${mapsNote}`
     } else if (journeys) {
       result = `<p class="check-no check-big">この日時では、行き方が見つかりませんでした。</p>
         ${noResultHint}
@@ -1508,7 +1656,6 @@ function searchCard(): string {
     <p class="check-small">デマンド交通と、近くの路線バスなど（公表されている時刻表）を乗り継いで行けるかを調べます。</p>
     ${destLine}
     ${dest || pickMode === 'dest' ? whenLine : ''}
-    ${gmapsLine}
     ${result}
     ${feedStatusHtml()}
   </section>`
@@ -2013,7 +2160,9 @@ async function main(): Promise<void> {
     const jr = t.closest<HTMLElement>('[data-jr-pick]')
     if (jr) {
       selectedJourney = Number(jr.dataset.jrPick)
+      // 選んだ候補の中身を開いて描く（地図に描く候補と同じ）。上の候補が閉じると位置がずれるので、選んだ候補の頭が欄の外に出たら、見える所まで送る
       renderPanel()
+      document.querySelector<HTMLElement>(`#check-body [data-jr-pick="${selectedJourney}"]`)?.scrollIntoView({ block: 'nearest' })
       renderMap()
       const j = journeys?.[selectedJourney]
       if (j) fitRoute(j)

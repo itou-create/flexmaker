@@ -85,6 +85,8 @@ function windowsText(ws: { start: number; end: number }[]): string {
 
 /**
  * Google マップの乗換案内を開くリンク（時刻はこのアプリに取り込まず、Google マップの側で見てもらう）。
+ * Google マップはデマンド交通を知らないので、渡すのは、案内の中の「電車やバスの部分」だけ
+ * （出発地 → デマンド交通に乗りかえる駅・停留所＝乗りつぎ地点、など。区間の決め方は legNotes）。
  * 同じ名前の駅がほかにもあるので、駅も名前ではなく緯度,経度で渡す。
  * 渡す位置は、利用者が地図で押した場所と、このアプリの駅・乗り場・停留所の位置だけ（呼び出し側の決まり）。
  *
@@ -109,6 +111,136 @@ export function transitUrl(from: { lat: number; lon: number }, to: { lat: number
  */
 export function mapsDepartSec(y: number, m: number, d: number, secOfDay: number): number {
   return Date.UTC(y, m - 1, d) / 1000 + Math.round(secOfDay / 60) * 60
+}
+
+// ── 乗りつぎ地点と、Google マップで見くらべるリンク（2027-01-01）─────────────────
+// Google マップはデマンド交通を知らないので、最後の目的地までを調べさせても見くらべられない。
+// 案内の中の電車やバスの部分ごとに、乗りつぎ地点までを Google マップで開くリンクを1つ出す（検証用。時刻は取り込まない）。
+
+/** 乗りつぎ地点：電車やバス（時刻表にある便と、鉄道などの区間）と、デマンド交通を乗りかえる駅・停留所 */
+export interface TransferPoint {
+  lat: number
+  lon: number
+  name: string
+}
+
+type DemandLeg = Extract<Leg, { kind: 'flex' | 'flexOpen' }>
+const isDemand = (l: Leg | undefined): l is DemandLeg => !!l && (l.kind === 'flex' || l.kind === 'flexOpen')
+const isTransit = (l: Leg | undefined): boolean => !!l && (l.kind === 'bus' || l.kind === 'rail')
+
+/** i 番目の区間の前（step -1）・後ろ（step 1）にある、徒歩でない最初の区間（乗りかえで歩く区間は、はさんでよい） */
+function rideNextTo(legs: Leg[], i: number, step: 1 | -1): Leg | undefined {
+  for (let k = i + step; k >= 0 && k < legs.length; k += step) if (legs[k].kind !== 'walk') return legs[k]
+  return undefined
+}
+
+/** デマンド交通の区間の、乗る場所・降りる場所が、乗りつぎ地点か（その前・後ろが、電車やバスのとき） */
+function transferEnds(legs: Leg[], i: number): { from: boolean; to: boolean } {
+  return { from: isTransit(rideNextTo(legs, i, -1)), to: isTransit(rideNextTo(legs, i, 1)) }
+}
+
+/** 案内の中の乗りつぎ地点（地図に「乗りつぎ：◯◯」と出す場所）。デマンド交通だけ・電車やバスだけの案内には無い */
+export function transferPoints(legs: Leg[]): TransferPoint[] {
+  const out: TransferPoint[] = []
+  legs.forEach((leg, i) => {
+    if (!isDemand(leg)) return
+    const ends = transferEnds(legs, i)
+    if (ends.from) out.push({ lat: leg.from.lat, lon: leg.from.lon, name: leg.from.name ?? '乗り場' })
+    if (ends.to) out.push({ lat: leg.to.lat, lon: leg.to.lon, name: leg.to.name ?? '降り場' })
+  })
+  return out
+}
+
+/** Google マップのリンクを作るのに要るもの（check.ts が渡す） */
+export interface MapsLinkCtx {
+  /** 出発地・目的地（利用者が地図で押した場所か、手元のデータの駅・乗り場・停留所。Google の候補の位置は来ない） */
+  origin: { lat: number; lon: number }
+  dest: { lat: number; lon: number }
+  /** 出発地から始まる部分に渡す時刻（0時からの秒）。この画面の出発したい時刻 */
+  askSec: number
+  /**
+   * 0時からの秒 → transitUrl に渡す時刻（案内に出ている日の、その時刻）。
+   * 日にちと時刻が入った形で開かないとき（スマホなど）は undefined を返す（いままでの形のリンクになる）
+   */
+  departAt: (secOfDay: number) => number | undefined
+}
+
+/** 区間ごとに添えるもの */
+interface LegNote {
+  /** デマンド交通の行：乗る場所・降りる場所が乗りつぎ地点（「乗りつぎ地点」の印を付ける） */
+  xferFrom?: boolean
+  xferTo?: boolean
+  /** 鉄道などの行（途中までの案内）：その駅が乗りつぎ地点（駅から先・駅までが、デマンド交通） */
+  xferStation?: boolean
+  /** 電車やバスの行のすぐ下に出す、Google マップのリンク */
+  link?: { href: string; text: string }
+}
+
+/** 「乗りつぎ地点」の小さな印（デマンド交通に乗りかえる駅・停留所の行に付ける） */
+const XFER_BADGE = '<span class="jr-xfer">乗りつぎ地点</span>'
+
+/**
+ * 区間ごとの「乗りつぎ地点」の印と、Google マップのリンク（maps を渡したときだけ）。
+ * リンクは、デマンド交通で区切った「電車やバスの部分」ごとに1つ。電車やバスを2回以上乗りかえる部分も、まとめて1つ
+ * （途中の乗りかえは Google マップに任せる）。デマンド交通だけの案内には出さない。
+ *   電車やバス → デマンド交通 ：出発地 → 乗りつぎ地点（デマンド交通に乗る駅・停留所）、出発したい時刻
+ *   デマンド交通 → 電車やバス ：乗りつぎ地点（デマンド交通を降りる駅・停留所）→ 目的地、デマンド交通が着く時刻
+ *   電車やバスだけ             ：出発地 → 目的地、出発したい時刻
+ * 鉄道などの区間（kind:'rail'。途中までの案内・いちばん近い駅までの案内）のリンクは、その行（legHtml）が出す
+ */
+function legNotes(legs: Leg[], maps?: MapsLinkCtx): LegNote[] {
+  const notes: LegNote[] = legs.map(() => ({}))
+  legs.forEach((leg, i) => {
+    if (isDemand(leg)) {
+      const ends = transferEnds(legs, i)
+      if (ends.from) notes[i].xferFrom = true
+      if (ends.to) notes[i].xferTo = true
+    } else if (leg.kind === 'rail') {
+      notes[i].xferStation = isDemand(rideNextTo(legs, i, leg.stationEnd === 'to' ? 1 : -1))
+    }
+  })
+  if (!maps) return notes
+  let start = 0
+  for (let i = 0; i <= legs.length; i++) {
+    if (i < legs.length && !isDemand(legs[i])) continue
+    // start 〜 i-1 が、デマンド交通にはさまれた（または端の）ひと続き。時刻表の便があれば、リンクを1つ
+    const rides: number[] = []
+    for (let k = start; k < i; k++) if (legs[k].kind === 'bus') rides.push(k)
+    const before = start > 0 ? legs[start - 1] : undefined
+    const after = i < legs.length ? legs[i] : undefined
+    start = i + 1
+    if (rides.length === 0) continue
+    const a = isDemand(before) ? before : undefined
+    const b = isDemand(after) ? after : undefined
+    const an = a ? `${a.to.name ?? '降り場'}（乗りつぎ地点）` : ''
+    const bn = b ? `${b.from.name ?? '乗り場'}（乗りつぎ地点）` : ''
+    const text =
+      a && b
+        ? `${an}から${bn}までを Google マップで見る`
+        : b
+          ? `${bn}までを Google マップで見る`
+          : a
+            ? `${an}から先を Google マップで見る`
+            : '目的地までを Google マップで見る'
+    // 乗りつぎ地点から先の部分は、デマンド交通が着く時刻。出発地から始まる部分は、出発したい時刻
+    const sec = a && a.kind === 'flex' ? a.arr : maps.askSec
+    const href = transitUrl(a ? a.to : maps.origin, b ? b.from : maps.dest, maps.departAt(sec))
+    // 置く場所：乗りつぎ地点の側の便の行のすぐ下（「◯◯までを」は最後の便、「◯◯から先を」は最初の便）
+    notes[a && !b ? rides[0] : rides[rides.length - 1]].link = { href, text }
+  }
+  return notes
+}
+
+function mapLinkHtml(link: { href: string; text: string }): string {
+  return `<div class="jr-maplink"><a href="${esc(link.href)}" target="_blank" rel="noopener">${esc(link.text)}</a></div>`
+}
+
+/** Google マップのリンクを出したとき、案内のいちばん下に1回だけ添える文 */
+export const MAPS_COMPARE_NOTE = '電車やバスの時刻を、Google マップと見くらべられます。デマンド交通は、Google マップには出ません。'
+
+/** 経路の一覧（journeysHtml）に、Google マップのリンクが1つでも出るか（電車やバスに乗る候補があるか） */
+export function hasMapsLink(journeys: Journey[]): boolean {
+  return journeys.some((j) => j.legs.some((l) => l.kind === 'bus'))
 }
 
 /** 「◯◯駅まで来れば、行けます」の案内に置く、駅に着く時刻の入力欄の中身 */
@@ -145,8 +277,8 @@ export interface StationViewOpts {
    */
   railNearClose?: boolean
   /**
-   * 「この区間を Google マップで調べる」に入れる出発の時刻（mapsDepartSec）。日にちと時刻が入った状態で開く形にするとき
-   * （パソコン）だけ渡す。渡したときは、mapDate（日にちを変えて調べてください）は渡さない
+   * 鉄道などの行の Google マップのリンク（「◯◯駅（乗りつぎ地点）までを Google マップで見る」）に入れる出発の時刻（mapsDepartSec）。
+   * 日にちと時刻が入った状態で開く形にするとき（パソコン）だけ渡す。渡したときは、mapDate（日にちを変えて調べてください）は渡さない
    */
   mapsSec?: number
 }
@@ -198,7 +330,7 @@ interface StationCtx {
   mapsSec?: number
 }
 
-function legHtml(leg: Leg, st?: StationCtx): string {
+function legHtml(leg: Leg, st?: StationCtx, note?: LegNote): string {
   if (leg.kind === 'walk') {
     return `<li class="jr-leg jr-walk">
       <span class="jr-ico" aria-hidden="true">🚶</span>
@@ -220,6 +352,7 @@ function legHtml(leg: Leg, st?: StationCtx): string {
         <div class="jr-main"><b>${fmtTime(leg.dep)}</b> <span class="jr-stop" data-stop="${from}"></span></div>
         <div class="jr-sub">↓ ${nStops}つめ（約${fmtDuration(leg.arr - leg.dep)}）</div>
         <div class="jr-main"><b>${fmtTime(leg.arr)}</b> <span class="jr-stop" data-stop="${to}"></span></div>
+        ${note?.link ? mapLinkHtml(note.link) : ''}
       </div>
     </li>`
   }
@@ -232,6 +365,9 @@ function legHtml(leg: Leg, st?: StationCtx): string {
     const arrive = st?.arrive
     const reason = arrive ? `${RAIL_NO_TIME}Google マップで調べて、${esc(station)}に着く時刻を下に入れてください。` : `${RAIL_NO_TIME}Google マップで調べてください。`
     const mapDate = st?.mapDate ? `<div class="jr-sub jr-mapdate">Google マップでは、日にちを${esc(st.mapDate)}に変えて調べてください。</div>` : ''
+    // Google マップのリンク：出発地 → その駅（逆向きは、その駅 → 目的地）。駅から先（駅まで）がデマンド交通なら、その駅は乗りつぎ地点
+    const xfer = note?.xferStation ? '（乗りつぎ地点）' : ''
+    const linkText = leg.stationEnd === 'to' ? `${station}${xfer}までを Google マップで見る` : `${station}${xfer}から先を Google マップで見る`
     const input = arrive
       ? `<label class="jr-arrive">${esc(station)}に着く時刻
           <input type="time" data-act="station-arrive" value="${esc(arrive.value)}">
@@ -243,7 +379,7 @@ function legHtml(leg: Leg, st?: StationCtx): string {
         <div class="jr-main">${text}</div>
         ${st?.railNear ? `<div class="jr-sub">${esc(railLineNote(st.railNear, leg.stationEnd, st.railNearFar === true, st.railNearClose === true))}</div>` : ''}
         <div class="jr-sub">${reason}</div>
-        <div class="jr-maplink"><a href="${esc(transitUrl(leg.from, leg.to, st?.mapsSec))}" target="_blank" rel="noopener">この区間を Google マップで調べる</a></div>
+        ${mapLinkHtml({ href: transitUrl(leg.from, leg.to, st?.mapsSec), text: linkText })}
         ${mapDate}
         ${input}
       </div>
@@ -252,7 +388,7 @@ function legHtml(leg: Leg, st?: StationCtx): string {
   if (leg.kind === 'flexOpen') {
     // 駅に着く時刻が入っていて、その時刻に乗れるなら、乗る時刻・着く時刻・「◯時ごろまでに予約」の行に差し替える
     const onward = st?.arrive?.onward
-    if (onward?.ok) return legHtml(onward.leg)
+    if (onward?.ok) return legHtml(onward.leg, undefined, note)
     // 入っていないか、その時刻では乗れない：乗る時刻・着く時刻は書かない。乗れないときは理由を先頭に書く
     const cannot =
       onward && st?.arrive?.sec !== undefined
@@ -260,6 +396,8 @@ function legHtml(leg: Leg, st?: StationCtx): string {
         : ''
     const f = leg.flex
     const station = leg.from.name ?? '駅'
+    // 駅から先がデマンド交通：この駅が乗りつぎ地点
+    const stationHtml = `${esc(station)}${note?.xferFrom ? XFER_BADGE : ''}`
     const tel = telHtml(f.phone)
     const base = f.booking
     const lead = base && base.type === 0 ? '' : `${esc(station)}に着く時刻が決まったら、`
@@ -276,8 +414,8 @@ function legHtml(leg: Leg, st?: StationCtx): string {
         cannot
           ? `${cannot}
       <div class="jr-main">この日に乗れる時間：<b>${windowsText(leg.windows)}</b></div>
-      <div class="jr-main">${esc(station)}から <b>約${fmtDuration(leg.rideSec)}</b><span class="jr-sub">（迎えの時間を含む目安）</span></div>`
-          : `<div class="jr-main">${esc(station)}から <b>約${fmtDuration(leg.rideSec)}</b><span class="jr-sub">（迎えの時間を含む目安）</span></div>
+      <div class="jr-main">${stationHtml}から <b>約${fmtDuration(leg.rideSec)}</b><span class="jr-sub">（迎えの時間を含む目安）</span></div>`
+          : `<div class="jr-main">${stationHtml}から <b>約${fmtDuration(leg.rideSec)}</b><span class="jr-sub">（迎えの時間を含む目安）</span></div>
       <div class="jr-main">この日に乗れる時間：<b>${windowsText(leg.windows)}</b></div>`
       }
       <div class="jr-note">${lead}${esc(bookingRuleText(base))} ${tel}</div>
@@ -293,9 +431,9 @@ function legHtml(leg: Leg, st?: StationCtx): string {
     <span class="jr-ico" aria-hidden="true">🚕</span>
     <div class="jr-body">
       <div class="jr-route"><span class="jr-chip jr-chip-flex">${esc(f.areaName || f.serviceName)}</span> 予約制</div>
-      <div class="jr-main"><b>${fmtTime(leg.dep)}</b> ${esc(fromName)}</div>
+      <div class="jr-main"><b>${fmtTime(leg.dep)}</b> ${esc(fromName)}${note?.xferFrom ? XFER_BADGE : ''}</div>
       <div class="jr-sub">↓ 約${fmtDuration(leg.arr - leg.dep)}（迎えの時間を含む目安）</div>
-      <div class="jr-main"><b>${fmtTime(leg.arr)}</b> ${esc(toName)}</div>
+      <div class="jr-main"><b>${fmtTime(leg.arr)}</b> ${esc(toName)}${note?.xferTo ? XFER_BADGE : ''}</div>
       <div class="jr-note">${esc(bookingNote(leg.booking ?? f.booking, leg.dep))} ${tel}</div>
     </div>
   </li>`
@@ -357,13 +495,14 @@ export function stationJourneyHtml(sj: StationJourney, opts: StationViewOpts = {
           mapsSec: opts.mapsSec,
         }
       : { railNear: opts.railNear, railNearFar: opts.railNearFar, railNearClose: opts.railNearClose, mapsSec: opts.mapsSec }
+  const notes = legNotes(sj.legs)
   return `<article class="jr jr-station">
     <div class="jr-station-head">
       <span class="jr-station-kicker">途中までの案内</span>
       <div class="jr-times">${title}</div>
       ${opts.dateText ? `<div class="jr-meta">${esc(opts.dateText)}</div>` : ''}
     </div>
-    <ol class="jr-legs">${sj.legs.map((l) => legHtml(l, st)).join('')}</ol>
+    <ol class="jr-legs">${sj.legs.map((l, i) => legHtml(l, st, notes[i])).join('')}</ol>
   </article>`
 }
 
@@ -407,7 +546,9 @@ export function nearStationHtml(g: NearStationGuide, opts: StationViewOpts = {})
       </div>
     </li>`
   }
-  const rows = g.legs.map((l) => legHtml(l, st))
+  // いちばん近い駅は、乗りつぎ地点とは書かない（その駅から乗れるかを、このページは確かめていない）
+  const notes = legNotes(g.legs)
+  const rows = g.legs.map((l, i) => legHtml(l, st, notes[i]))
   // 徒歩の区間が入っていない（歩けない距離）ときだけ、直線の距離の行を足す。向きに合わせて、鉄道などの行の後ろ（逆向きは前）に置く
   if (!g.legs.some((l) => l.kind === 'walk')) {
     if (g.dir === 'in') rows.push(gap())
@@ -426,18 +567,21 @@ export function nearStationHtml(g: NearStationGuide, opts: StationViewOpts = {})
 /**
  * 経路の一覧。停留所名は <span class="jr-stop" data-stop="添字"> で空けてあるので、
  * 呼び出し側が tt.stops の名前を埋める（この部品は Timetable を知らなくてよい）。
+ * maps を渡すと、候補ごとに、電車やバスの行のすぐ下へ Google マップのリンクを出す（legNotes）。
+ * open は、中身を開いて見せる候補（地図に描いている候補）の番号
  */
-export function journeysHtml(journeys: Journey[], stopName: (idx: number) => string): string {
+export function journeysHtml(journeys: Journey[], stopName: (idx: number) => string, maps?: MapsLinkCtx, open = 0): string {
   const html = journeys
     .map((j, i) => {
+      const notes = legNotes(j.legs, maps)
       const transfers = Math.max(0, j.rides - 1)
       const kinds = j.legs.filter((l) => l.kind !== 'walk').map((l) => (l.kind === 'bus' ? (l.pattern.rail ? '🚆' : '🚌') : '🚕'))
       return `<article class="jr" data-jr="${i}">
-        <button type="button" class="jr-head" data-jr-pick="${i}" aria-expanded="${i === 0 ? 'true' : 'false'}">
+        <button type="button" class="jr-head" data-jr-pick="${i}" aria-expanded="${i === open ? 'true' : 'false'}">
           <div class="jr-times"><b>${fmtTime(j.dep)}</b> 出発 → <b>${fmtTime(j.arr)}</b> 着</div>
           <div class="jr-meta">所要 約${fmtDuration(j.arr - j.dep)}・乗りかえ ${transfers}回 <span class="jr-kinds">${kinds.join(' → ')}</span></div>
         </button>
-        <ol class="jr-legs" ${i === 0 ? '' : 'hidden'}>${j.legs.map((l) => legHtml(l)).join('')}</ol>
+        <ol class="jr-legs" ${i === open ? '' : 'hidden'}>${j.legs.map((l, k) => legHtml(l, undefined, notes[k])).join('')}</ol>
       </article>`
     })
     .join('')

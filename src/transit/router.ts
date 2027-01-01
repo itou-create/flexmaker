@@ -497,6 +497,9 @@ export interface SearchResult {
   shifted: boolean
 }
 
+/** 指定の日に行き方が無くて、翌日以降を探すときの、探し始めの時刻（朝 5:00。0時からの秒） */
+export const NEXT_DAY_START_SEC = 5 * 3600
+
 /**
  * 指定の日時で探し、無ければ翌日以降（最大 days 日）を朝から探して最初に見つかった日を返す。
  * 「きょうは運休」「もう終バスが出た」でも、利用者に何かしらの行き方を見せるため。
@@ -507,7 +510,7 @@ export function searchNextDays(tt: Timetable, origin: Pt, dest: Pt, opts: Search
   for (let i = 1; i <= days; i++) {
     const d = new Date(opts.date)
     d.setDate(d.getDate() + i)
-    const js = search(tt, origin, dest, { ...opts, date: d, depSec: 5 * 3600 })
+    const js = search(tt, origin, dest, { ...opts, date: d, depSec: NEXT_DAY_START_SEC })
     if (js.length > 0) return { journeys: js, date: d, shifted: true }
   }
   return { journeys: [], date: opts.date, shifted: false }
@@ -760,7 +763,7 @@ export function viaStationNextDays(tt: Timetable, origin: Pt, dest: Pt, stations
   for (let i = 1; i <= days; i++) {
     const d = new Date(opts.date)
     d.setDate(d.getDate() + i)
-    const j = viaStation(tt, origin, dest, stations, { ...opts, date: d, depSec: 5 * 3600 })
+    const j = viaStation(tt, origin, dest, stations, { ...opts, date: d, depSec: NEXT_DAY_START_SEC })
     if (j) return { journey: j, date: d, shifted: true }
   }
   return null

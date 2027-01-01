@@ -1410,10 +1410,6 @@ a.link-a:hover { background: var(--green-tint); }
 .jr-when input:focus-visible { outline: none; border-color: var(--green); background: var(--surface); }
 .jr-when { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; font-size: 14px; color: var(--ink-2); }
 @media (max-width: 380px) { .jr-when { grid-template-columns: 1fr; } }
-/* 「同じ検索を Google マップで見る」（日にちと時刻の欄のすぐ下。出発地と行き先が決まっていれば、いつも出す）。押せる高さを取る */
-.check-card p.jr-gmaps { margin: 4px 0 0; font-size: 16px; }
-.jr-gmaps a { display: inline-block; padding: 9px 0; }
-.check-card p.jr-gmaps-note { margin: 0 0 10px; }
 .jr-mini {
   padding: 4px 10px;
   font-size: 13px;
@@ -1483,6 +1479,21 @@ a.link-a:hover { background: var(--green-tint); }
 .jr-chip-flex { background: var(--pink-soft); color: var(--pink-ink); }
 .jr-note { font-size: 14px; color: var(--pink-ink); margin-top: 6px; }
 .jr-maplink { font-size: 15px; margin-top: 6px; }
+/* 「乗りつぎ地点」の小さな印（案内の中の、デマンド交通に乗りかえる駅・停留所の行） */
+.jr-xfer {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 8px;
+  border: 1px solid #e6b866;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: #7a4300;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.6;
+  white-space: nowrap;
+  vertical-align: 1px;
+}
 /* 駅に着く時刻の入力欄（「◯◯駅まで来れば、行けます」の鉄道の行）。文字 16px 以上・高さ 44px 以上 */
 .jr-arrive { display: block; margin-top: 12px; font-size: 16px; font-weight: 700; color: var(--ink); }
 .jr-arrive input {
@@ -1572,6 +1583,34 @@ a.link-a:hover { background: var(--green-tint); }
   background:
     linear-gradient(90deg, transparent 3px, #fff 3px 11px, transparent 11px) 0 50% / 14px 3px repeat-x,
     #3a4353;
+}
+/* 地図の「乗りつぎ：◯◯」の札。画面の上でいつも同じ大きさ（拡大・縮小しても読める）。置く向きは check.ts の placeXferLabels が決める。
+   地理院地図：大きさの無い印（.xfer-label）の中に札（.xfer-tag）を置く。色は check.ts の XFER_LABEL とそろえる */
+.xfer-label { overflow: visible; }
+.xfer-tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, calc(-50% + 31px));
+  padding: 3px 9px;
+  border: 2px solid #e6a23c;
+  border-radius: 999px;
+  background: #fff8e8;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+  color: #7a4300;
+  font-family: var(--font);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* Google マップ：印の label に付ける。位置と大きさを変えないよう、文字のまわりの余白とふちは、影（box-shadow）で付ける */
+.xfer-glabel {
+  border-radius: 3px;
+  background: #fff8e8;
+  box-shadow: 0 0 0 5px #fff8e8, 0 0 0 7px #e6a23c, 0 2px 6px 6px rgba(0, 0, 0, 0.22);
+  white-space: nowrap;
 }
 /* 経路の番号つきの印（Leaflet） */
 .jr-pin span {
