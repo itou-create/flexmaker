@@ -7,6 +7,7 @@
 - 作成画面：https://itou-create.github.io/flexmaker/
 - 住民向けページ（瑞穂町「チョイソコみずほまち」）：https://itou-create.github.io/flexmaker/check.html
 - 住民向けページ（実例：山形県白鷹町「白鷹町デマンドタクシー」の見本データ）：https://itou-create.github.io/flexmaker/check.html#shirataka
+- 住民向けページ（作ってある GTFS-Flex の zip を選んで見る）：https://itou-create.github.io/flexmaker/check.html#open
 - このページについてのお問い合わせ：https://github.com/itou-create/flexmaker/issues
 
 ## 誰のためのものか
@@ -30,6 +31,12 @@
 | `mypage.html` マイページ | 担当者 | 作成データの一覧・編集再開・各ページへの入口・お知らせ。公開固定URLと閲覧分析は「サンプル」（サーバ導入後の構想） |
 
 作成画面の「住民ページで見る」「チラシ」は、入力中のデータをこの端末の中で受け渡して表示します（保存・送信なし）。
+
+**作ってある zip を、住民ページで見る**：`check.html#open` を開いて、GTFS-Flex の zip を選ぶ（または画面に落とす）と、
+その場で住民向けページ（地図・区域・いま予約できる？・乗りつぎ検索）になります。入口は、作成画面の最初の画面（使い方）にあります。
+ファイルは、この端末の中だけで読みます（どこにも送らず、保存もしません。読み込み直したら、もう一度選びます）。
+zip は誰が作ったものか分からないので、大きさの上限（zip は 20MB、広げた中身は 30MB）を設け、形を調べてから使い、
+名前などの文字は必ずエスケープして出します（`src/openZip.ts`）。路線バスだけの GTFS は開けません。
 
 ## 乗りつぎ検索（住民向けページ）
 
@@ -133,6 +140,7 @@ src/gtfs/shirataka.ts     白鷹町の実例（見本データ）
 src/ui/                   作成画面（地図・入力パネル・オープニング）
 src/holidays.ts, holidayData.ts  「祝日をまとめて入れる」の決まりと、祝日の一覧（内閣府の CSV から作る）
 src/check.ts              住民向けページ
+src/openZip.ts            利用者が選んだ zip を、端末の中だけで読む（check.html#open。大きさと形を調べる）
 src/transit/              乗りつぎ検索（時刻表の選定・読み込み・探索・表示）
 src/flyer.ts, signage.ts, mypage.ts  チラシ・サイネージ・マイページ
 public/data/              同梱データ（瑞穂町の JSON、路線バスの索引）

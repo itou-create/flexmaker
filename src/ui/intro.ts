@@ -105,6 +105,7 @@ function render(): void {
     </div>
     <p class="intro-note">入力したデータはこの端末の中だけで処理され、どこにも送られません。</p>
     <p class="intro-note"><a href="check.html#shirataka" target="_blank" rel="noopener">住民向けページを見る</a>（実例：山形県白鷹町「白鷹町デマンドタクシー」。このツールで作った見本データです）</p>
+    <p class="intro-note"><a href="check.html#open" target="_blank" rel="noopener">作ってあるデータ（zip）を住民ページで見る</a></p>
     <p class="intro-note">${ENTRY_NOTICE}</p>
   </div>`
 }

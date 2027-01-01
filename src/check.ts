@@ -10,6 +10,9 @@
 //     （プレビューと同じ道筋。src/exampleEntry.ts）。見本であることを、読める大きさで出す
 //   - #d=… で開かれたとき：リンクに入っている入力（src/shareLink.ts）を、同じ道筋で表示する。
 //     リンクは誰でも作れるので、中身は shareLink.ts が形を調べたものだけを使い、名前などの文字は必ずエスケープして出す
+//   - #open で開かれたとき：「データのファイル（zip）を選ぶ」ボタンだけの画面を出し、選ばれた zip（GTFS-Flex）を
+//     この端末の中だけで読んで表示する（src/openZip.ts。どこにも送らない・保存しない）。
+//     zip も誰が作ったものか分からないので、#d= と同じ扱い（形を調べたものだけを使い、文字は必ずエスケープ。チラシへのリンクは出さない）
 
 import './styles.css'
 import L from 'leaflet'
@@ -19,6 +22,7 @@ import { buildFlexFiles } from './gtfs/flexWriter'
 import { EXAMPLE_HASH, EXAMPLE_INFO_LABEL, EXAMPLE_INFO_URL, EXAMPLE_NOTICE, EXAMPLE_SERVICE, EXAMPLE_TOWN, exampleView, openedAsExample } from './exampleEntry'
 import { loadPreview } from './preview'
 import { SHARE_BROKEN_TEXT, decodeShare, isShareHash } from './shareLink'
+import { OPEN_HASH, OPEN_ZIP_ERROR_TEXT, readFlexZip } from './openZip.ts'
 import { areaColor } from './areaColors'
 import { CONTACT_URL, ENTRY_NOTICE_SHORT, bookingText, contactLineHtml, daysText, isSamplePhone, windowsText } from './viewText'
 import { bookingNow, runsOn } from './bookingNow'
@@ -74,6 +78,8 @@ interface DemoData {
   example?: boolean
   /** #d=…：リンクに入っているデータ。by は作成した人（入力された公開者名。無ければ事業者名） */
   shared?: { by: string }
+  /** #open：利用者が選んだ zip のデータ。誰が作ったものか分からないので、#d= と同じ扱い */
+  opened?: boolean
   view: FlexView
   notices?: NoticeItem[]
 }
@@ -1524,14 +1530,22 @@ function renderPanel(): void {
     httpUrl(b?.infoUrl) ? `<p><a href="${esc(httpUrl(b?.infoUrl))}" target="_blank" rel="noopener">くわしい案内を見る</a></p>` : '',
   ].join('')
 
-  // チラシは同梱データ（瑞穂町）・#preview・実例（#shirataka）の3通り。リンクのデータ（#d=）では出さない
-  const flyerLink = data.shared
+  // チラシは同梱データ（瑞穂町）・#preview・実例（#shirataka）の3通り。リンクのデータ（#d=）と、選んだ zip（#open）では出さない
+  const flyerLink = data.shared || data.opened
     ? ''
     : `<p class="check-small"><a href="flyer.html${data.example ? EXAMPLE_HASH : location.hash === '#preview' ? '#preview' : ''}" target="_blank" rel="noopener">🖨 このご案内をチラシ（A4）にして印刷する</a></p>`
   const footer = data.example
     ? `<footer class="check-foot">
       <p>${EXAMPLE_TOWN}「白鷹町デマンドタクシーについて」と町内便のチラシ（2026-12-31 閲覧）から、このツールで作った見本データです。町の公式の案内ではありません。電話番号も見本です。最新の運行・予約方法は <a href="${EXAMPLE_INFO_URL}" target="_blank" rel="noopener">${EXAMPLE_INFO_LABEL}</a> でご確認ください。</p>
       <p>区域の形：「歴史的行政区域データセットβ版」（<a href="https://geoshape.ex.nii.ac.jp/city/" target="_blank" rel="noopener">人文学オープンデータ共同利用センター</a>、<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.ja" target="_blank" rel="noopener">CC BY-SA 4.0</a>）を加工して作成（頂点を間引いたもの）。</p>
+      ${fixedSourcesHtml()}
+      ${stationSourceHtml()}
+      ${contactLineHtml()}
+      <p>${ENTRY_NOTICE_SHORT}</p>
+    </footer>`
+    : data.opened
+    ? `<footer class="check-foot">
+      <p>選んだファイルのデータを表示しています。公式の案内ではありません。ファイルは、この端末の中だけで読んでいます（どこにも送っていません。保存もしていません）。</p>
       ${fixedSourcesHtml()}
       ${stationSourceHtml()}
       ${contactLineHtml()}
@@ -1595,7 +1609,9 @@ function renderPanel(): void {
     ${
       data.shared
         ? `<div class="check-preview-band">このページは、リンクに入っているデータを表示しています${data.shared.by ? `（作成：${esc(data.shared.by)}）` : ''}。くわしくは作成元にお問い合わせください</div>`
-        : data.example
+        : data.opened
+          ? `<div class="check-preview-band check-opened-band"><span>選んだファイルのデータを表示しています${data.view.agencyName ? `（${esc(data.view.agencyName)}）` : ''}。公式の案内ではありません</span><button type="button" class="band-btn" data-act="open-again">別のファイルを選ぶ</button></div>`
+          : data.example
           ? `<div class="check-preview-band check-sample-band">${EXAMPLE_NOTICE}。<a href="${EXAMPLE_INFO_URL}" target="_blank" rel="noopener">${EXAMPLE_INFO_LABEL}を見る</a></div>`
           : s
             ? ''
@@ -1621,6 +1637,10 @@ function renderPanel(): void {
 
 function onSearchAction(btn: HTMLElement): void {
   switch (btn.dataset.act) {
+    case 'open-again':
+      // 「別のファイルを選ぶ」：読み込み直して、ファイルを選ぶ画面に戻る（選んだファイルは保存していないので、何も残らない）
+      location.reload()
+      break
     case 'pick-dest': {
       pickMode = 'dest'
       renderPanel()
@@ -1668,21 +1688,86 @@ function onSearchAction(btn: HTMLElement): void {
 
 /** プレビュー（#preview）の、上の見出しとタブの名前。選んでいるエリアの名前で書く */
 function setPreviewHeading(): void {
-  if (data.shared) return setSharedHeading()
+  if (data.shared || data.opened) return setSharedHeading()
   const name = area.name || '作成中のサービス'
   sub.textContent = `${data.view.agencyName ? data.view.agencyName + ' ' : ''}「${name}」のプレビュー`
   document.title = `うちから乗れる？ — ${name}（プレビュー）`
 }
 
-/** リンクのデータ（#d=）の、上の見出しとタブの名前。選んでいるエリアの名前で書く（textContent と title なので、HTML にはならない） */
+/** リンクのデータ（#d=）と、選んだ zip（#open）の、上の見出しとタブの名前。選んでいるエリアの名前で書く（textContent と title なので、HTML にはならない） */
 function setSharedHeading(): void {
   const name = area.name || 'デマンド交通'
   sub.textContent = `${data.view.agencyName ? data.view.agencyName + ' ' : ''}「${name}」`
   document.title = `うちから乗れる？ — ${name}`
 }
 
+const OPEN_PICK_LABEL = 'データのファイル（zip）を選ぶ'
+
+/**
+ * 入口 check.html#open：ファイルを選ぶ画面（ボタンだけ。地図は出さない）を出し、読める zip が選ばれるまで待つ。
+ * 画面にファイルを落としても（ドラッグ）読む。読めないときは理由を出し、選び直せる。
+ * ファイルは、この端末の中だけで読む（src/openZip.ts）。どこにも送らず、保存もしない
+ */
+function pickOpenedView(): Promise<FlexView> {
+  const layout = document.querySelector<HTMLElement>('.check-layout')!
+  layout.classList.add('check-open')
+  sub.textContent = '作ってあるデータ（zip）を、住民ページで見る'
+  document.title = 'うちから乗れる？ — データのファイル（zip）を選ぶ'
+  panelBody.innerHTML = `<section class="check-card open-card">
+      <button type="button" class="open-pick" id="open-pick">${OPEN_PICK_LABEL}</button>
+      <input type="file" id="open-file" accept=".zip,application/zip,application/x-zip-compressed" hidden>
+      <p class="open-error" id="open-error" role="alert" hidden></p>
+      <p class="check-small">ファイルは、この端末の中だけで読みます。どこにも送りません。保存もしないので、読み込み直したら、もう一度選んでください。</p>
+      <p class="check-small">この画面にファイルを落としても、読めます。</p>
+    </section>`
+  const btn = document.getElementById('open-pick') as HTMLButtonElement
+  const input = document.getElementById('open-file') as HTMLInputElement
+  const errorEl = document.getElementById('open-error')!
+  return new Promise((resolve) => {
+    let busy = false
+    const take = async (file: File | null | undefined): Promise<void> => {
+      if (!file || busy) return
+      busy = true
+      errorEl.hidden = true
+      btn.disabled = true
+      btn.textContent = '読み込んでいます…'
+      const r = await readFlexZip(file)
+      busy = false
+      if ('view' in r) {
+        window.removeEventListener('dragover', onDragOver)
+        window.removeEventListener('drop', onDrop)
+        layout.classList.remove('check-open')
+        resolve(r.view)
+        return
+      }
+      // 読めなかった：理由を出して、選び直せるようにする（ファイルの名前は textContent で出すので、HTML にはならない）
+      btn.disabled = false
+      btn.textContent = OPEN_PICK_LABEL
+      const name = file.name.length > 60 ? `${file.name.slice(0, 60)}…` : file.name
+      errorEl.textContent = `「${name}」は読めませんでした。${OPEN_ZIP_ERROR_TEXT[r.error]}。`
+      errorEl.hidden = false
+      input.value = ''
+    }
+    // 落とされたファイルを、ブラウザが開いてしまわないように止めてから読む
+    const onDragOver = (e: DragEvent): void => e.preventDefault()
+    const onDrop = (e: DragEvent): void => {
+      e.preventDefault()
+      void take(e.dataTransfer?.files?.[0])
+    }
+    btn.addEventListener('click', () => input.click())
+    input.addEventListener('change', () => void take(input.files?.[0]))
+    window.addEventListener('dragover', onDragOver)
+    window.addEventListener('drop', onDrop)
+  })
+}
+
 async function main(): Promise<void> {
-  if (location.hash === '#preview') {
+  if (location.hash === OPEN_HASH) {
+    // 利用者が選んだ zip（GTFS-Flex）。読めるファイルが選ばれるまで、ここで待つ
+    data = { view: normalizeView(await pickOpenedView()), opened: true }
+    area = data.view.areas[0]
+    setSharedHeading()
+  } else if (location.hash === '#preview') {
     // 作成画面からのプレビュー（src/preview.ts が localStorage に置いたデータ）
     const p = loadPreview()
     if (!p || p.view.areas.length === 0) {
@@ -1956,7 +2041,8 @@ function fitAll(): void {
 
 void main()
 
-// 開いたまま、# の後ろだけが別のリンク（#d=…）に変わったとき（アドレスの欄に貼ったときなど）は、読み込み直して、そのデータを表示する
+// 開いたまま、# の後ろだけが別のリンク（#d=…）に変わったとき（アドレスの欄に貼ったときなど）は、読み込み直して、そのデータを表示する。
+// ファイルを選ぶ入口（#open）に変わったときも同じ
 window.addEventListener('hashchange', () => {
-  if (isShareHash(location.hash)) location.reload()
+  if (isShareHash(location.hash) || location.hash === OPEN_HASH) location.reload()
 })
