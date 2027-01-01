@@ -5,8 +5,6 @@
 
 import { buildFlexFiles, emptyArea, needsStops, needsZone } from '../gtfs/flexWriter'
 import { readFlexFiles } from '../gtfs/flexReader.ts'
-import { exampleService } from '../gtfs/example'
-import { shiratakaService } from '../gtfs/shirataka.ts'
 import { checkService } from '../gtfs/screenIssues.ts'
 import { buildZip, downloadBytes } from '../gtfs/zip'
 import { savePreview } from '../preview'
@@ -21,7 +19,7 @@ import { HOLIDAY_FETCHED_ON, HOLIDAY_FIRST_YEAR, HOLIDAY_LAST_YEAR, HOLIDAY_SOUR
 import { SHARE_PREFIX, ShareError, encodeShare } from '../shareLink'
 import { fitToAll, fitToService } from './map'
 import { LOGO_SVG, showIntro } from './intro'
-import { confirmLoadSample } from './loadSample'
+import { markOpenFrom } from '../openFrom'
 
 const DAY_LABEL = ['月', '火', '水', '木', '金', '土', '日']
 
@@ -200,12 +198,11 @@ function render(): void {
       </div>
       <p class="lead">デマンド交通の運行要領を、地図と数問の入力で GTFS-Flex にします。</p>
     </div>
-    <div class="head-actions">
-      <button type="button" data-act="load-example" class="link">サンプルを読み込む</button>
-      <button type="button" data-act="load-shirataka" class="link">実例（白鷹町）</button>
+    <nav class="head-actions" aria-label="メニュー">
+      <a href="check.html#open" data-act="open-flex" class="link link-a">既存の Flex を読み込む</a>
       <a href="mypage.html" class="link link-a">マイページ</a>
       <button type="button" data-act="show-intro" class="link">使い方</button>
-    </div>
+    </nav>
   </header>
 
   <nav class="steps" aria-label="手順">
@@ -222,7 +219,7 @@ function render(): void {
   ${
     isEmpty
       ? `<div class="welcome">
-           <p><strong>はじめての方へ</strong><br>まず「サンプルを読み込む」で、どんな入力が要るかを確かめると早いです。</p>
+           <p><strong>はじめての方へ</strong><br>まず「使い方」のサンプルで、どんな入力が要るかを確かめると早いです。</p>
          </div>`
       : ''
   }
@@ -711,18 +708,16 @@ function onClick(e: Event): void {
       ;(el?.closest<HTMLElement>('ul.windows > li, .field') ?? el)?.scrollIntoView({ block: 'start' })
       break
     }
-    case 'load-example':
-      if (!confirmLoadSample()) break
-      setState({ service: exampleService(), activeArea: 0, draftPolygon: [], mapMode: 'none', issues: null })
-      fitToService()
-      break
-    case 'load-shirataka':
-      // 町のページとチラシから起こした実例（白鷹町の見本データ。src/gtfs/shirataka.ts に出典と注意書き）
-      if (!confirmLoadSample()) break
-      setState({ service: shiratakaService(), activeArea: 0, draftPolygon: [], mapMode: 'none', issues: null })
-      fitToService()
-      break
+    case 'open-flex':
+      // 既存の Flex を読み込む：zip を選ぶと住民ページで見られる入口（check.html#open）へ、同じタブで移る。
+      // 戻るリンクが「作成画面に戻る」（入力の続き）になるように、来た元の印を置いてから移る
+      e.preventDefault()
+      commitFocusedField()
+      markOpenFrom('editor')
+      leaveTo('check.html#open')
+      return
     case 'show-intro':
+      // 使い方：見本（サンプルの町・実例の白鷹町）を読み込むボタンも、この中にある（src/ui/intro.ts）
       showIntro()
       break
     case 'area-select':
@@ -897,9 +892,7 @@ function onClick(e: Event): void {
       // 同じタブで開く（新しいタブで開くと、戻ったときに作成画面のタブが2つになり、古いほうの入力で上書きしてしまうため）。
       // リンクの標準の動きは止めて、データを置き終えてから、ここで移る
       e.preventDefault()
-      // 入力の途中の欄があれば、先に確定させる（入力は、欄を離れたときに拾っている。確定しないままページを移ると、その文字は残らない）
-      const focused = document.activeElement
-      if (focused instanceof HTMLElement && panelRoot.contains(focused)) focused.blur()
+      commitFocusedField()
       const now = getState().service
       const view = readFlexFiles(buildFlexFiles(now))
       if (view.areas.length === 0 || !savePreview(view, now.notices)) {
@@ -907,9 +900,7 @@ function onClick(e: Event): void {
         panelRoot.querySelector('#sec-export')?.scrollIntoView({ block: 'start' })
         return
       }
-      // ブラウザの「戻る」で戻ってきたときも、最初の画面を出さずに続きを見せる（#back の印。読むのは src/main.ts）
-      history.replaceState(null, '', `${location.pathname}${location.search}#back`)
-      location.assign('check.html#preview')
+      leaveTo('check.html#preview')
       return
     }
     case 'flyer': {
@@ -931,6 +922,21 @@ function onClick(e: Event): void {
       break
     }
   }
+}
+
+/** 入力の途中の欄があれば、確定させる（入力は、欄を離れたときに拾っている。確定しないままページを移ると、その文字は残らない） */
+function commitFocusedField(): void {
+  const focused = document.activeElement
+  if (focused instanceof HTMLElement && panelRoot.contains(focused)) focused.blur()
+}
+
+/**
+ * 同じタブで、住民ページ（プレビュー・既存の Flex を読み込む入口）へ移る。
+ * ブラウザの「戻る」で戻ってきたときも、最初の画面を出さずに続きを見せるように、いまのアドレスに #back の印を付けておく（読むのは src/main.ts）
+ */
+function leaveTo(url: string): void {
+  history.replaceState(null, '', `${location.pathname}${location.search}#back`)
+  location.assign(url)
 }
 
 // スマホでは地図が上に固定されているので、描き始めたらパネルの先頭に戻して地図を見せる。

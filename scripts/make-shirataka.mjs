@@ -1,5 +1,5 @@
 // 実例（白鷹町デマンドタクシーの見本データ）の GTFS-Flex zip を作る。
-// データの中身は src/gtfs/shirataka.ts（作成画面の「実例（白鷹町）」と同じ）。
+// データの中身は src/gtfs/shirataka.ts（作成画面の「使い方」の「実例：山形県白鷹町」と同じ）。
 // 画面と同じ変換（flexWriter → validate → zip）を通す。
 //
 // 使い方: node scripts/make-shirataka.mjs [出力フォルダ]   （省略時 samples/）

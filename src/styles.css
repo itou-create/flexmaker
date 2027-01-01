@@ -148,16 +148,21 @@ body {
   margin: 0 auto;
 }
 
-.panel-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 18px 4px 12px;
-}
+.panel-head { padding: 18px 4px 12px; }
 .panel-head .title { display: flex; align-items: center; gap: 10px; }
-.head-actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; flex: none; }
-.head-actions button { white-space: nowrap; }
+/* 上のメニュー（既存の Flex を読み込む・マイページ・使い方）。題と説明の下に、横1列に並べる。
+   スマホの幅でも1列に収まるように、字は折り返さず、余った幅は3つで分ける。指で押しやすいように、縦は 40px 以上にする */
+.head-actions { display: flex; gap: 6px; margin-top: 10px; }
+.head-actions button.link, .head-actions a.link-a {
+  flex: 1 1 auto;
+  padding: 11px 8px;
+  white-space: nowrap;
+  line-height: 1.4;
+}
+@media (max-width: 340px) {
+  .head-actions { gap: 4px; }
+  .head-actions button.link, .head-actions a.link-a { padding-inline: 5px; font-size: 12px; }
+}
 .panel-head .logo {
   flex: none;
   width: 40px; height: 40px;
@@ -716,10 +721,25 @@ body.intro-open { overflow: hidden; }
 
 .intro-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
 .intro-actions button.big { flex: 1; min-width: 150px; padding: 13px 20px; font-size: 15px; }
-/* 自分で入力した内容があるときの「続きから」（目立つボタン。横いっぱい）と、その下の1行（事業者名と、最後に保存した日時） */
-.intro-continue { margin-bottom: 12px; }
-.intro-continue button.big { width: 100%; padding: 13px 20px; font-size: 15px; }
+/* ページを開いたときの、目立つボタン（はじめる／続きから。横いっぱい）。「続きから」の下には1行（事業者名と、最後に保存した日時） */
+.intro-main button.big { width: 100%; padding: 13px 20px; font-size: 15px; }
 .intro-saved { margin: 6px 0 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+/* その下に縦に並べる、ほかの入口（新しく始める・既存の Flex を読み込む・サンプルで試す）。目立つボタンより、ひとまわり小さくする */
+.intro-more { display: grid; gap: 8px; margin-top: 12px; }
+.intro-more > button, .intro-more > a.btn { width: 100%; box-sizing: border-box; padding: 10px 18px; font-size: 14px; }
+.intro-more > a.btn { border-color: var(--green); color: var(--green-deep); }
+.intro-more > a.btn:hover { background: var(--green-tint); border-color: var(--green); }
+/* 「既存の Flex を読み込む」のすぐ下の、小さな説明 */
+.intro-hint { margin: -2px 0 4px; font-size: 11.5px; color: var(--muted); }
+/* 「使い方」の中の「見本で確かめる」（サンプルの町・実例の白鷹町を、作成画面に読み込む） */
+.intro-samples { margin: 0 0 18px; text-align: left; }
+.intro-samples h2 { margin: 0 0 8px; font-size: 14px; color: var(--green-deep); }
+.intro-sample { padding: 10px 12px; border-radius: var(--radius); background: var(--ground); }
+.intro-sample + .intro-sample { margin-top: 8px; }
+.intro-sample .name { margin: 0 0 8px; font-size: 14px; }
+.intro-sample .name small { display: block; margin-top: 2px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.intro-sample .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.intro-sample .acts > * { flex: 1 1 auto; }
 .intro-note { margin: 14px 0 0; font-size: 11.5px; color: var(--muted); }
 .intro-note + .intro-note { margin-top: 6px; }
 .intro-note a { color: var(--green-deep); font-weight: 700; }
@@ -747,7 +767,7 @@ body.intro-open { overflow: hidden; }
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
-/* いちばん上の「← 作成画面に戻る」「← マイページに戻る」（作る人が開く入口 #preview・#shirataka・#open にだけ出す。src/check.ts）。
+/* いちばん上の「← 作成画面に戻る」「← 最初の画面に戻る」（作る人が開く入口 #preview・#shirataka・#open にだけ出す。src/check.ts）。
    見た目はマイページの .mp-back に合わせる。指で押しやすいように、押せる範囲は上下に広げ、そのぶん行の間は詰める */
 .check-back { margin: -8px 0 -8px; font-size: 14.5px; line-height: 1.5; }
 .check-back a { display: inline-block; padding: 11px 14px 11px 2px; color: var(--green-deep); font-weight: 700; text-decoration: none; }
@@ -1173,9 +1193,6 @@ ul.windows li { display: block; }
 .mp-areas li { padding: 5px 0; border-bottom: 1px dashed var(--line); font-size: 14px; }
 .mp-areas small { color: var(--muted); margin-left: 8px; }
 .mp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
-/* マイページの「zip のデータを住民ページで見る」（作成データの欄のすぐ下。入口 check.html#open） */
-.mp-open { padding: 0 4px; }
-.mp-open .check-small { margin: 6px 0 0; }
 /* マイページの「くわしい設定（ふだんは使いません）」。Google マップのキーと、路線バスの時刻表のトークンを、折りたたんでおく */
 .mp-more > summary { cursor: pointer; font-size: 16px; font-weight: 700; color: var(--green-deep); }
 .mp-more[open] > summary { margin-bottom: 8px; }

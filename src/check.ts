@@ -23,6 +23,7 @@ import { EXAMPLE_HASH, EXAMPLE_INFO_LABEL, EXAMPLE_INFO_URL, EXAMPLE_NOTICE, EXA
 import { loadPreview } from './preview'
 import { SHARE_BROKEN_TEXT, decodeShare, isShareHash } from './shareLink'
 import { OPEN_HASH, OPEN_ZIP_ERROR_TEXT, readFlexZip } from './openZip.ts'
+import { cameFromEditor } from './openFrom'
 import { areaColor } from './areaColors'
 import { CONTACT_URL, ENTRY_NOTICE_SHORT, bookingText, contactLineHtml, daysText, isSamplePhone, windowsText } from './viewText'
 import { bookingNow, runsOn } from './bookingNow'
@@ -123,18 +124,19 @@ function httpUrl(u: string | undefined): string {
 // ── 画面 ──────────────────────────────────────
 
 /**
- * いちばん上の「← 作成画面に戻る」。作る人が開く入口（#preview・#shirataka・#open）にだけ出す。
+ * いちばん上の戻るリンク（「← 作成画面に戻る」「← 最初の画面に戻る」）。作る人が開く入口（#preview・#shirataka・#open）にだけ出す。
  * 住民に配るアドレス（check.html と check.html#d=…）には出さない（住民が作成画面に入ってしまうため）。
  *   #preview   … 作成画面の、入力の続き（./#back。最初の画面を出さない。src/main.ts）。プレビューのデータが見つからないときも出す
  *   #shirataka … 作成画面の、最初の画面（./）
- *   #open      … マイページ（この入口は、マイページにあるため）
+ *   #open      … 来た画面に戻す（src/openFrom.ts の印）。作成画面のメニューから来た → 「← 作成画面に戻る」（./#back。入力の続き）。
+ *                 最初の画面から来た・アドレスを直接開いた → 「← 最初の画面に戻る」（./）
  * どの入口かは、開いたときのアドレスで決まる（あとからアドレスの # の後ろだけが変わっても、表示しているデータは変わらないので、リンクも変えない）
  */
 function backLinkHtml(): string {
   const link = (href: string, label: string): string => `<p class="check-back"><a href="${href}">← ${label}</a></p>`
   if (location.hash === '#preview') return link('./#back', '作成画面に戻る')
   if (openedAsExample()) return link('./', '作成画面に戻る')
-  if (location.hash === OPEN_HASH) return link('mypage.html', 'マイページに戻る')
+  if (location.hash === OPEN_HASH) return cameFromEditor() ? link('./#back', '作成画面に戻る') : link('./', '最初の画面に戻る')
   return ''
 }
 
@@ -1823,7 +1825,7 @@ async function main(): Promise<void> {
     area = data.view.areas[0]
     setSharedHeading()
   } else if (openedAsExample()) {
-    // 実例（白鷹町の見本データ）。作成画面の「実例（白鷹町）」と同じデータを、プレビューと同じ道筋（書き出し → 読み込み）で表示する
+    // 実例（白鷹町の見本データ）。作成画面の「使い方」の「実例：山形県白鷹町」と同じデータを、プレビューと同じ道筋（書き出し → 読み込み）で表示する
     data = { view: exampleView(), example: true }
     area = data.view.areas[0]
     sub.textContent = `${EXAMPLE_TOWN}「${EXAMPLE_SERVICE}」（見本です。町の公式の案内ではありません）`

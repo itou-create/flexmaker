@@ -1,14 +1,18 @@
-// 最初の画面（オープニング）。起動時に全面に出す。パネルの「使い方」からいつでも開き直せる。
+// 最初の画面（オープニング）。起動時に全面に出す。作成画面の上のメニューの「使い方」からいつでも開き直せる。
 // 下のボタンは、開き方と、前の内容（この端末に自動保存してある入力）で変わる：
 //   ページを開いたとき（first）
-//     - 前の内容が無い・白紙・見本（サンプル／実例）のまま：「はじめる」「サンプルで試す」。
+//     - 前の内容が無い・白紙・見本（サンプル／実例）のまま：「はじめる」（目立つボタン）。
 //       「はじめる」は、見本が残っていたら白紙にしてから始める（自分の入力ではないので、確認は出さない）
-//     - 自分で入力した内容がある（見本を1か所でも直したものを含む）：「続きから」「新しく始める」「サンプルで試す」。
+//     - 自分で入力した内容がある（見本を1か所でも直したものを含む）：「続きから」（目立つボタン。下に名前と保存した日時）と「新しく始める」。
 //       「新しく始める」は、確認してから白紙にする
-//   「使い方」から開き直したとき（help）：「とじる」だけ。入力には触らない（サンプルを見ている途中でも消えない）
+//     - どちらも、その下に「既存の Flex を読み込む」（zip を選ぶと住民ページで見られる入口 check.html#open）と「サンプルで試す」
+//   「使い方」から開き直したとき（help）：3つの手順のあとに「見本で確かめる」（サンプルの町・実例の白鷹町を、作成画面に読み込む）、
+//     いちばん下に「とじる」。とじたときは、入力には触らない（サンプルを見ている途中でも消えない）
 // 見分けは src/ui/loadSample.ts の hasOwnInput()。
 
 import { exampleService } from '../gtfs/example'
+import { shiratakaService } from '../gtfs/shirataka.ts'
+import { markOpenFrom } from '../openFrom'
 import { clearDraft, draftSavedAt, emptyService } from '../draft'
 import { getState, setState } from '../state'
 import { fitToService, resetMapView } from './map'
@@ -90,10 +94,26 @@ function act(what: string): void {
       if (!window.confirm('いまの入力は消えます。新しく始めますか？')) return
       startBlank()
       break
+    case 'open':
+      // 既存の Flex を読み込む（リンク。このあと、リンクの標準の動きで check.html#open へ移る）：
+      // 住民ページの戻るリンクが「最初の画面に戻る」になるように、来た元の印を置く。
+      // この画面は閉じない（ブラウザの「戻る」で戻ったときも、最初の画面が出ているように）
+      markOpenFrom('first')
+      return
     case 'example':
-      // サンプルで試す：自分で入力した内容があるときは確認する。やめたら、この画面のまま
+    case 'load-example':
+    case 'load-shirataka':
+      // 見本を作成画面に読み込む（最初の画面の「サンプルで試す」と、「使い方」の「見本で確かめる」の2つ）：
+      // 自分で入力した内容があるときは確認する。やめたら、この画面のままで、入力もそのまま。
+      // 読み込んだら、この画面を閉じて、地図をその町に合わせる
       if (!confirmLoadSample()) return
-      setState({ service: exampleService(), activeArea: 0, draftPolygon: [], mapMode: 'none', issues: null })
+      setState({
+        service: what === 'load-shirataka' ? shiratakaService() : exampleService(),
+        activeArea: 0,
+        draftPolygon: [],
+        mapMode: 'none',
+        issues: null,
+      })
       fitToService()
       break
     // continue（続きから）・close（とじる）：入力には触らず、この画面を閉じるだけ
@@ -147,24 +167,43 @@ function savedLine(): string {
 /** 下のボタン。開き方と、前の内容で変わる（このファイルの先頭の説明） */
 function actionsHtml(): string {
   if (mode === 'help') {
-    return `<div class="intro-actions">
+    // 使い方：見本を読み込むところと、「とじる」
+    return `<section class="intro-samples" aria-labelledby="intro-samples-title">
+      <h2 id="intro-samples-title">見本で確かめる</h2>
+      <div class="intro-sample">
+        <p class="name"><strong>サンプルの町</strong></p>
+        <div class="acts">
+          <button type="button" data-intro="load-example">作成画面に読み込む</button>
+        </div>
+      </div>
+      <div class="intro-sample">
+        <p class="name"><strong>実例：山形県白鷹町</strong><small>（このツールで作った見本データ。町の公式のデータではありません）</small></p>
+        <div class="acts">
+          <button type="button" data-intro="load-shirataka">作成画面に読み込む</button>
+          <a class="btn" href="check.html#shirataka">住民ページで見る</a>
+        </div>
+      </div>
+    </section>
+    <div class="intro-actions">
       <button type="button" class="primary big" data-intro="close">とじる</button>
     </div>`
   }
-  if (!hasOwnInput()) {
-    return `<div class="intro-actions">
-      <button type="button" class="primary big" data-intro="start">はじめる</button>
-      <button type="button" class="big" data-intro="example">サンプルで試す</button>
-    </div>`
-  }
-  const line = savedLine()
-  return `<div class="intro-continue">
-      <button type="button" class="primary big" data-intro="continue">続きから</button>
-      ${line ? `<p class="intro-saved">${esc(line)}</p>` : ''}
+  // ページを開いたとき：目立つボタン1つ（はじめる／続きから）と、その下に、ほかの入口を縦に並べる
+  const own = hasOwnInput()
+  const line = own ? savedLine() : ''
+  return `<div class="intro-main">
+      ${
+        own
+          ? `<button type="button" class="primary big" data-intro="continue">続きから</button>
+      ${line ? `<p class="intro-saved">${esc(line)}</p>` : ''}`
+          : '<button type="button" class="primary big" data-intro="start">はじめる</button>'
+      }
     </div>
-    <div class="intro-actions">
-      <button type="button" class="big" data-intro="new">新しく始める</button>
-      <button type="button" class="big" data-intro="example">サンプルで試す</button>
+    <div class="intro-more">
+      ${own ? '<button type="button" data-intro="new">新しく始める</button>' : ''}
+      <a class="btn" href="check.html#open" data-intro="open">既存の Flex を読み込む</a>
+      <p class="intro-hint">GTFS-Flex の zip を選ぶと、住民ページで見られます。続きから直すことはできません</p>
+      <button type="button" data-intro="example">サンプルで試す</button>
     </div>`
 }
 
@@ -190,7 +229,12 @@ function render(): void {
 
     ${actionsHtml()}
     <p class="intro-note">入力したデータはこの端末の中だけで処理され、どこにも送られません。</p>
-    <p class="intro-note"><a href="check.html#shirataka">住民向けページを見る</a>（実例：山形県白鷹町「白鷹町デマンドタクシー」。このツールで作った見本データです）</p>
+    ${
+      // 「使い方」では、同じリンクが上の「見本で確かめる」にあるので、ここには出さない
+      mode === 'help'
+        ? ''
+        : '<p class="intro-note"><a href="check.html#shirataka">住民向けページを見る</a>（実例：山形県白鷹町「白鷹町デマンドタクシー」。このツールで作った見本データです）</p>'
+    }
     <p class="intro-note">${ENTRY_NOTICE}</p>
   </div>`
 }

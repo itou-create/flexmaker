@@ -2,8 +2,6 @@
 // 上から順に：
 //   - あなたの作成データ：自動保存データ（draft.ts）の一覧・編集の再開・住民ページ／チラシ／待合所の画面での確認
 //     （preview.ts 経由）・zip 出力・白紙に戻す
-//   - zip のデータを住民ページで見る：作ってある zip を選んで、住民ページで見る入口（check.html#open。src/openZip.ts）。
-//     作成データとは別のファイルを見るものなので、作成データの欄の外（すぐ下）に置く
 //   - お知らせ：住民ページと待合所の画面の上に出す短い文（入力と一緒に、この端末に保存する）
 //   - くわしい設定（ふだんは使いません）：Google マップのキーと、路線バスの時刻表（ODPT）のトークン。
 //     ふだんは入れるものが無いので、折りたたんでおく
@@ -87,11 +85,6 @@ function render(): void {
       ${myData}
       <p class="check-small">データはこの端末の中にだけあります（サーバには送られていません）。</p>
     </section>
-
-    <div class="mp-open">
-      <a class="btn" href="check.html#open">zip のデータを住民ページで見る</a>
-      <p class="check-small">このツールの「zip を出す」で保存したファイルなど、GTFS-Flex の zip を選びます</p>
-    </div>
 
     <section class="mp-card">
       <h2>お知らせ（広報）</h2>
